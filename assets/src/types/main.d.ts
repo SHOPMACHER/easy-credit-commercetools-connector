@@ -140,7 +140,7 @@ export type LabelComponentOptions = {
 
 export type WidgetComponentOptions = {
   amount: number;
-  // Where the widget is mounted. Optional: without it, /cart and /checkout count as CART and every other path as PDP.
+  // Where the widget is mounted. Optional: without it, /cart and /checkout, also after a locale such as /de/cart, count as CART and every other path as PDP.
   placement?: 'PDP' | 'CART';
 };
 

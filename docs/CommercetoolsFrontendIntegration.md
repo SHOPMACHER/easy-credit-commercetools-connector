@@ -590,7 +590,7 @@ Run `showEasyCreditPaymentMethods` again when one of these values changes:
 
 The widget shows the easyCredit offer for an amount. It needs `WIDGET_ENABLED=1` in the connector. The label component also needs this value. The checkout component does not.
 
-`WIDGET_VISIBILITY` decides if the widget shows on the product page, in the cart, or on both (default). The widget finds the page from the `placement` option or, without it, from the page path. Pass `placement` on both pages, as in the calls below. Without it, the widget guesses: the template routes `/cart`, `/checkout` and `/p/<sku>` work, other routes can show the widget in the wrong place. See [Placement](./WebComponents.md#placement).
+`WIDGET_VISIBILITY` decides if the widget shows on the product page, in the cart, or on both (default). The widget finds the page from the `placement` option or, without it, from the page path. Pass `placement` on both pages, as in the calls below. Without it, the widget guesses: the template routes `/cart`, `/checkout` and `/p/<sku>` work, also with a locale such as `/de/cart`, other routes can show the widget in the wrong place. See [Placement](./WebComponents.md#placement).
 
 The widget reads `GET /operations/widget-enabled`. This endpoint needs no session. For the payment types that the widget shows, see [Pay by invoice in the widget](./WebComponents.md#pay-by-invoice-in-the-widget).
 
