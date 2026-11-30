@@ -323,6 +323,28 @@ describe('express payment lifecycle', () => {
       expect(updateCart).not.toHaveBeenCalled();
     });
 
+    it('should unfreeze the cart it froze when the express return has not run yet', async () => {
+      givenPayment(buildPayment());
+      let current = buildCart({ cartState: 'Active' });
+      jest.mocked(getCartByPaymentId).mockImplementation(async () => current);
+      jest.mocked(findCartByPaymentId).mockImplementation(async () => current);
+      jest.mocked(updateCart).mockImplementation(async (_cart, actions) => {
+        const frozen = actions.some(({ action }) => action === 'freezeCart');
+        current = { ...current, cartState: frozen ? 'Frozen' : 'Active' } as Cart;
+        return current;
+      });
+      client.getPayment.mockResolvedValue(preauthorized());
+
+      await expect(getErrorCodes(handleAuthorizeECPayment(PAYMENT_ID))).resolves.toEqual(['ExpressAddressMissing']);
+
+      expect(jest.mocked(updateCart).mock.calls.map(([, actions]) => actions)).toEqual([
+        [{ action: 'freezeCart' }],
+        [{ action: 'unfreezeCart' }],
+      ]);
+      expect(updatePayment).not.toHaveBeenCalledWith(expect.anything(), failureWrite);
+      expect(current.shippingAddress).toEqual(PLACEHOLDER);
+    });
+
     it('should authorize once the express return set a valid address', async () => {
       givenPayment(buildPayment());
       givenCart(buildCart({ billingAddress: address, shippingAddress: address }));
@@ -359,9 +381,9 @@ describe('express payment lifecycle', () => {
       expect(updatePayment).toHaveBeenCalledWith(expect.anything(), failureWrite);
     });
 
-    it('should leave a regular installment payment as it was', async () => {
+    it('should authorize a regular installment payment without the express checks', async () => {
       givenPayment(buildPayment(null));
-      givenCart(buildCart());
+      givenCart(buildCart({ billingAddress: address, shippingAddress: address }));
       client.getPayment.mockResolvedValue(preauthorized());
 
       await handleAuthorizeECPayment(PAYMENT_ID);

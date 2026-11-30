@@ -76,7 +76,7 @@ export async function callAction<T>(actionName: string, payload?: unknown): Prom
 | `technicalTransactionId` | The TeamBank ID of the easyCredit transaction. The connector uses it for the calls to the easyCredit payment API. The connector stores it in the custom field `easyCreditTechnicalTransactionId` of the `Authorization` transaction. |
 | `transactionId` | The functional ID of the easyCredit transaction, with 6 characters. The easyCredit merchant API (the API of the merchant portal) identifies a transaction by this ID, see the [easyCredit merchant API definition](https://partner.easycredit-ratenkauf.de/api/merchant/v3/openapi). The booking notification sends it as `vorgangskennung`. Use this ID first when you look for a transaction in the merchant portal. This guide does not describe the screens of the portal. |
 | `interactionId` | The field of the commercetools `Authorization` transaction that holds the easyCredit `transactionId`. |
-| Cart freeze | The connector freezes the cart when it creates a payment, with the commercetools strategy `SoftFreeze`. A frozen cart refuses most cart updates. See [Create Payment](./CreatePayment.md#cart-freeze). |
+| Cart freeze | The connector freezes the cart when it authorizes a payment, with the commercetools strategy `SoftFreeze`. Until then the cart stays editable. A frozen cart refuses most cart updates. See [Create Payment](./CreatePayment.md#cart-freeze). |
 | Fail closed | If the connector cannot check a condition, it does not offer the payment type. |
 | Post-deploy script | The script `postDeploy` in [connect.yaml](../connect.yaml). commercetools Connect runs it after a successful deployment, see [Automation scripts](https://docs.commercetools.com/connect/automation-scripts). It stores the processor URL and creates or updates the transaction custom type. A deployment can show success also if this script failed, see [Verify the resource, not the status](https://docs.commercetools.com/certifications/deploy-marketplace-connector/deploy-a-connector-in-merchant-center). Thus check its result through the API. |
 | In-flight payment | A payment that the shopper started before you deployed a new connector version, and that is not complete yet. |
@@ -853,7 +853,7 @@ The container must exist when you call `mount()` and stay in the DOM until `moun
 | `urlCancellation` | the cart, with `status=cancelled` | Shows a message, see [Messages in the cart](#messages-in-the-cart). |
 | `urlDenial` | the cart, with `status=denied` | Shows a message. |
 
-The cancel webhook sets the payment to `Failure` and unfreezes the cart before it redirects, as for a regular payment.
+The cancel webhook sets the payment to `Failure` and cleans up the cart before it redirects, as for a regular payment.
 
 ### Product type on the product page
 
@@ -877,7 +877,7 @@ Then pass `product.productTypeId` to `mountExpressButton`, see [Show the express
 
 Empty the cart with cart update actions. Do not drop the cart ID from the session (for example with a `resetCart` action). Many extensions load the active cart of the account for a logged-in shopper when the session has no cart ID. The old cart then comes back with all its items.
 
-An abandoned express attempt can leave the cart frozen, for example if the shopper closed the easyCredit page. A frozen cart refuses line item changes. Thus unfreeze the cart in the same update. commercetools applies the update actions in their order. The removed items do not come back after a cancel or a denial.
+The cart can still be frozen, for example by the shop or after an authorization that could not finish. A frozen cart refuses line item changes. Thus unfreeze the cart in the same update. commercetools applies the update actions in their order. The removed items do not come back after a cancel or a denial.
 
 Before you change the cart, check its easyCredit payments. If any of them, regular or express, has an `Authorization` transaction in `Pending` or `Success`, refuse with `400` and change nothing: such an attempt can already be, or still become, an order. Do not unfreeze this cart. The button then calls `onError`. `Initial` and `Failure` attempts do not block: [Create Express Payment](./CreateExpressPayment.md#second-express-click) discards them.
 
@@ -1147,12 +1147,12 @@ export function getCheckoutOptions(
 
 `customerRelationship` tells easyCredit about the customer. The connector does not check or change it. Send `customerSince` in the format `yyyy-MM-dd`. The allowed `customerStatus` values are `NEW_CUSTOMER`, `EXISTING_CUSTOMER` and `PREMIUM_CUSTOMER`. Your shop decides which value applies. The snippet shows one possible rule.
 
-**Cart freeze.** Create Payment freezes the cart. The cart stays frozen while the shopper is on the easyCredit page. If the shopper uses the browser Back button on the easyCredit page, cart updates fail. The cart stays frozen until the shop calls the cancel webhook or creates a new payment. See [Create Payment](./CreatePayment.md#cart-freeze).
+**Cart freeze.** Create Payment does not freeze the cart. The shopper can change it while the easyCredit page is open, and after leaving that page with the browser Back button. [Authorize Payment](./AuthorizePayment.md#workflow) freezes the cart and checks it again. If the cart changed after the easyCredit page, it fails the payment, for example with `400 AmountMismatch`, and unfreezes the cart. Send the shopper back to start the easyCredit payment again. See [Create Payment](./CreatePayment.md#cart-freeze).
 
 **Switching in the shop.** The shopper can select a different payment method after an easyCredit attempt:
 
 - **To the other easyCredit type:** call Create Payment again. Create Payment keeps, discards or refuses each earlier easyCredit attempt of the cart, see [Switching in the shop checkout](./CreatePayment.md#switching-in-the-shop-checkout).
-- **To a payment method that is not easyCredit:** first read the state of the `Authorization` transaction of each easyCredit payment of the cart. Only an `Initial` payment can be cancelled. Then call the cancel webhook for it. The cancel webhook sets the payment to `Failure` and unfreezes the cart. See [Cancel Payment](./CancelPayment.md#switching-to-another-payment-method).
+- **To a payment method that is not easyCredit:** first read the state of the `Authorization` transaction of each easyCredit payment of the cart. Only an `Initial` payment can be cancelled. Then call the cancel webhook for it. The cancel webhook sets the payment to `Failure` and cleans up the cart. The cart is not frozen, so the checkout also works without this call, but the old payment then stays `Initial` and goes into the order. See [Cancel Payment](./CancelPayment.md#switching-to-another-payment-method).
 
 The shop must never cancel a `Pending` payment. `Pending` means that the connector already sent the authorization request to easyCredit. easyCredit can still authorize the payment. Thus the cancel webhook refuses a `Pending` payment with `400 PaymentInProgress` and changes nothing. The exception: easyCredit already reports `DECLINED` or `EXPIRED`. If the BFF reads `Initial` and a parallel authorization then sets `Pending`, the cancel webhook also returns `400 PaymentInProgress`.
 
@@ -1234,7 +1234,7 @@ export async function cancelEasyCreditPayment(request: Request, actionContext: A
 easyCredit sends the shopper back to one of the three `redirectLinks`:
 
 - **`urlSuccess`:** the shopper completed the easyCredit form. The payment is not authorized yet. Show the review step with the summary, see [Labels and summary](#labels-and-summary). Then [authorize and create the order](#authorize-and-create-the-order).
-- **`urlCancellation` and `urlDenial`:** the connector sends these through the cancel webhook. The cancel webhook sets the payment to `Failure` and unfreezes the cart. Then it redirects the shopper to your URL. If the cancel fails, or easyCredit already authorized the payment, the redirect target is different, see [Request from the browser](./CancelPayment.md#request-from-the-browser).
+- **`urlCancellation` and `urlDenial`:** the connector sends these through the cancel webhook. The cancel webhook sets the payment to `Failure` and cleans up the cart. Then it redirects the shopper to your URL. If the cancel fails, or easyCredit already authorized the payment, the redirect target is different, see [Request from the browser](./CancelPayment.md#request-from-the-browser).
 
 For an express checkout, `urlSuccess` opens the confirm page, and the cancel and denial links lead to the cart. See [Express checkout](#express-checkout).
 
@@ -1242,7 +1242,7 @@ The connector does not add a status to your URLs. To show a message, put your ow
 
 > **Recommended pattern**
 >
-> Also handle `error=cancel_failed`. The cart can then still be frozen. Let the shopper try again, or call the cancel webhook from the BFF.
+> Also handle `error=cancel_failed`. The payment can then still be `Initial`. Let the shopper try again, or call the cancel webhook from the BFF.
 
 ```ts
 // Browser. File easycredit-return.ts. Call this when the payment step of the checkout opens.
@@ -1385,7 +1385,8 @@ The authorize request always needs a JSON body. Send at least `{}`. A request wi
 | `502` or `504 AuthorizationFailed`, or an easyCredit `5xx` | The authorization request to easyCredit has an unknown result. The transaction stays `Initial`. | Call again. Do not create the order. |
 | `503 EasyCreditUnavailable`, `503 *CheckFailed` | The connector cannot check the payment type now. The transaction does not change. | Call again. Do not create the order. |
 | `502 PaymentTypeUnknown` | easyCredit sent no valid payment type. The payment cannot continue. | Do not call again. Do not create the order. |
-| `400 AmountMismatch`, `400 TransactionNotAuthorized` | The transaction is `Failure`. easyCredit can still authorize the payment. | Do not create the order. Show an error. Monitor the logs, see below. |
+| `400 AmountMismatch` | The transaction is `Failure`. Usually the shopper changed the cart after the easyCredit page, and the connector sent no authorization request. Rarely easyCredit can still authorize the payment. | Do not create the order. Send the shopper back to start the easyCredit payment again. Monitor the logs, see below. |
+| `400 TransactionNotAuthorized` | The transaction is `Failure`, but the connector had already sent the authorization request. easyCredit can authorize the payment. | Do not create the order. Show an error and send an alert for a manual check in the easyCredit merchant portal. Monitor the logs, see below. |
 | Other `4xx` | easyCredit or the connector refused the authorization. | Do not create the order. Show an error. |
 
 A new call sends a second authorization request only if the commercetools transaction is still `Initial`. For the full rules, see [Authorize Payment](./AuthorizePayment.md#workflow) and [Timeout handling](./AuthorizePayment.md#timeout-handling).
@@ -1460,7 +1461,7 @@ For each payment, read its cart with the predicate `paymentInfo(payments(id="<pa
 
 | Answer | Job action |
 | --- | --- |
-| `200` | The payment is `Failure` and the cart is unfrozen. Nothing more is necessary. |
+| `200` | The payment is `Failure` and the cart is cleaned up. Nothing more is necessary. |
 | `400 PaymentInProgress` | The payment is `Pending` now. A parallel authorization sent the request to easyCredit. Do nothing. The next runs handle it as `Pending`. |
 | `400 TransactionIsAuthorized` | easyCredit authorized the payment. Do not call authorize in the same run. The authorize callback normally sets the payment to `Success`, and the `Success` query then takes it. If the payment stays `Initial`, the next runs get this answer again: send an alert. |
 | Any other answer | Send an alert. |

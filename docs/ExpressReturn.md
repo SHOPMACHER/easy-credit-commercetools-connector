@@ -30,7 +30,7 @@ This API completes an express checkout started with [Create Express Payment](./C
 7. Read the CT payment again. If a concurrent call (for example [Cancel Payment](./CancelPayment.md)) moved the `Authorization` transaction away from `Initial` in the meantime, stop with `400 TransactionNotPreauthorized` and write nothing.
 8. If the cart total now differs from the easyCredit order value or the CT transaction amount, sync them, see [Shipping costs and amount sync](#shipping-costs-and-amount-sync).
 
-The cart stays frozen. The call can be repeated: a second call finds the address and amount already in sync and changes nothing.
+The cart stays `Active`; the authorization freezes it. The call can be repeated: a second call finds the address and amount already in sync and changes nothing.
 
 ```mermaid
 sequenceDiagram
@@ -43,7 +43,7 @@ sequenceDiagram
     C->>CT: get session cart and payment
     C->>EC: GET transaction
     alt not PREAUTHORIZED / POSITIVE, or address invalid
-        C->>CT: transaction Failure, unfreeze cart
+        C->>CT: transaction Failure, remove placeholder
         C-->>S: 400
     else
         C->>CT: match shipping methods for the easyCredit country
@@ -137,7 +137,7 @@ X-Session-Id: <session_id>
 
 #### Error Responses:
 
-**Abandoned attempt:** the `Authorization` transaction is set to `Failure` and the cart is unfrozen. A failure before the address is written also removes the placeholder, see [Placeholder address](./CreateExpressPayment.md#placeholder-address). Send the shopper back to the cart with a message to start the easyCredit payment again.
+**Abandoned attempt:** the `Authorization` transaction is set to `Failure`, and a frozen cart is unfrozen. A failure before the address is written also removes the placeholder, see [Placeholder address](./CreateExpressPayment.md#placeholder-address). Send the shopper back to the cart with a message to start the easyCredit payment again.
 
 | Code | Reason |
 | --- | --- |

@@ -44,6 +44,7 @@ type TestCart = {
   billingAddress: Record<string, unknown>;
   shippingAddress: Record<string, unknown>;
   totalPrice: { centAmount: number; currencyCode: string; fractionDigits: number };
+  paymentInfo?: { payments: { id: string }[] };
 };
 
 // Stateful commercetools fake: the payment is rebuilt from these on every read.
@@ -328,7 +329,8 @@ describe.each(['INSTALLMENT_PAYMENT', 'BILL_PAYMENT'])('payment type %s', (metho
           expect(client.getPayment.mock.calls[0][1]).toBeInstanceOf(AbortSignal);
           expect(client.authorizePayment.mock.calls[0][2]).toBeInstanceOf(AbortSignal);
           expect(timeoutSpy.mock.calls[0]).toEqual([30000]);
-          expect(timeoutSpy.mock.calls[1]).toEqual([28500]);
+          // The freeze and the amount check each read the cart.
+          expect(timeoutSpy.mock.calls[1]).toEqual([30000 - 1500 * mock(getCartByPaymentId).mock.calls.length]);
         } finally {
           timeoutSpy.mockRestore();
         }
@@ -435,8 +437,6 @@ describe.each(['INSTALLMENT_PAYMENT', 'BILL_PAYMENT'])('payment type %s', (metho
         ['EC value differs from cart and transaction', 10000, 10000, 'Frozen', 99.99],
         ['cart total differs', 10001, 10000, 'Frozen', 100],
         ['transaction amount differs', 10000, 9999, 'Frozen', 100],
-        ['cart is Active', 10000, 10000, 'Active', 100],
-        ['cart is Ordered', 10000, 10000, 'Ordered', 100],
       ])('fails with AmountMismatch and never POSTs when %s', async (_name, cartCents, tCents, cartState, ecValue) => {
         setup({ txCents: tCents, cart: buildCart(cartState, cartCents) });
         client.getPayment.mockResolvedValue(ec('PREAUTHORIZED', ecValue));
@@ -448,11 +448,190 @@ describe.each(['INSTALLMENT_PAYMENT', 'BILL_PAYMENT'])('payment type %s', (metho
 
         expect(client.authorizePayment).not.toHaveBeenCalled();
         expect(writes()).toEqual(['Failure']);
-        if (cartState === 'Frozen') {
-          expect(updateCart).toHaveBeenCalledWith(cart, [{ action: 'unfreezeCart' }]);
-        } else {
-          expect(updateCart).not.toHaveBeenCalled();
-        }
+        expect(updateCart).toHaveBeenCalledWith(cart, [{ action: 'unfreezeCart' }]);
+      });
+
+      it('fails with AmountMismatch when a concurrent unfreeze leaves the cart Active after the freeze', async () => {
+        setup({ cart: buildCart('Active') });
+        client.getPayment.mockResolvedValue(ec('PREAUTHORIZED'));
+
+        await expect(handleAuthorizeECPayment(PAYMENT_ID)).rejects.toMatchObject({ code: 'AmountMismatch' });
+
+        expect(client.authorizePayment).not.toHaveBeenCalled();
+        expect(writes()).toEqual(['Failure']);
+      });
+    });
+
+    describe('cart freeze at authorization', () => {
+      // The fake applies the freeze and unfreeze to the cart the next read returns.
+      const applyCartState = () =>
+        mock(updateCart).mockImplementation(async (_c, actions: { action: string }[]) => {
+          for (const { action } of actions) {
+            if (action === 'freezeCart') {
+              cart = { ...cart, cartState: 'Frozen' };
+            }
+            if (action === 'unfreezeCart') {
+              cart = { ...cart, cartState: 'Active' };
+            }
+          }
+          return cart;
+        });
+      const cartActions = () => mock(updateCart).mock.calls.map((c) => c[1].map((a: { action: string }) => a.action));
+
+      it('freezes an Active cart before the checks and sends the authorization request', async () => {
+        setup({ cart: buildCart('Active') });
+        applyCartState();
+        client.getPayment.mockResolvedValue(ec('PREAUTHORIZED'));
+
+        const err = await settle(handleAuthorizeECPayment(PAYMENT_ID));
+
+        expect(err).toBeUndefined();
+        expect(cartActions()).toEqual([['freezeCart']]);
+        expect(mock(updateCart).mock.invocationCallOrder[0]).toBeLessThan(
+          mock(client.authorizePayment).mock.invocationCallOrder[0],
+        );
+        expect(writes()).toEqual(['Pending']);
+        expect(cart.cartState).toBe('Frozen');
+      });
+
+      it('fails a cart changed after the easyCredit page and unfreezes it', async () => {
+        setup({ cart: buildCart('Active', 12000) });
+        applyCartState();
+        client.getPayment.mockResolvedValue(ec('PREAUTHORIZED'));
+
+        await expect(handleAuthorizeECPayment(PAYMENT_ID)).rejects.toMatchObject({ code: 'AmountMismatch' });
+
+        expect(client.authorizePayment).not.toHaveBeenCalled();
+        expect(writes()).toEqual(['Failure']);
+        expect(cartActions()).toEqual([['freezeCart'], ['unfreezeCart']]);
+        expect(cart.cartState).toBe('Active');
+      });
+
+      it('fails a cart that gained an item the payment type excludes and unfreezes it', async () => {
+        setup({ cart: buildCart('Active') });
+        applyCartState();
+        mock(getPaymentTypeExclusion).mockResolvedValue({ productTypeKeys: ['voucher'], customLineItems: [] });
+        client.getPayment.mockResolvedValue(ec('PREAUTHORIZED'));
+
+        await expect(handleAuthorizeECPayment(PAYMENT_ID)).rejects.toMatchObject({
+          errors: [
+            { code: method === 'BILL_PAYMENT' ? 'BillPaymentExcludedItems' : 'InstallmentPaymentExcludedItems' },
+          ],
+        });
+
+        expect(client.authorizePayment).not.toHaveBeenCalled();
+        expect(writes()).toEqual(['Failure']);
+        expect(cart.cartState).toBe('Active');
+      });
+
+      it('keeps the attempt and unfreezes the cart on a retryable error before the request', async () => {
+        setup({ cart: buildCart('Active') });
+        applyCartState();
+        mock(getPaymentTypesAvailability).mockRejectedValue(
+          new Errorx({ code: 'EasyCreditUnavailable', message: 'down', httpErrorStatus: 503 }),
+        );
+        client.getPayment.mockResolvedValue(ec('PREAUTHORIZED'));
+
+        await expect(handleAuthorizeECPayment(PAYMENT_ID)).rejects.toMatchObject({ httpErrorStatus: 503 });
+
+        expect(client.authorizePayment).not.toHaveBeenCalled();
+        expect(writes()).toEqual([]);
+        expect(cartActions()).toEqual([['freezeCart'], ['unfreezeCart']]);
+      });
+
+      it('keeps the freeze on a retryable error while another easyCredit attempt on the cart is Pending', async () => {
+        setup({ cart: { ...buildCart('Active'), paymentInfo: { payments: [{ id: PAYMENT_ID }, { id: 'other' }] } } });
+        applyCartState();
+        mock(getPaymentById).mockImplementation(async (id: string) => {
+          const payment = buildPayment();
+          return id === 'other'
+            ? { ...payment, id, transactions: [{ ...payment.transactions[0], state: 'Pending' }] }
+            : payment;
+        });
+        mock(getPaymentTypesAvailability).mockRejectedValue(
+          new Errorx({ code: 'EasyCreditUnavailable', message: 'down', httpErrorStatus: 503 }),
+        );
+        client.getPayment.mockResolvedValue(ec('PREAUTHORIZED'));
+
+        await expect(handleAuthorizeECPayment(PAYMENT_ID)).rejects.toMatchObject({ httpErrorStatus: 503 });
+
+        expect(cartActions()).toEqual([['freezeCart']]);
+      });
+
+      it('returns the original error when the unfreeze after a retryable error fails', async () => {
+        setup({ cart: buildCart('Active') });
+        applyCartState();
+        mock(updateCart)
+          .mockImplementationOnce(async () => {
+            cart = { ...cart, cartState: 'Frozen' };
+            return cart;
+          })
+          .mockRejectedValueOnce(
+            new Errorx({ code: 'ConcurrentModification', message: 'conflict', httpErrorStatus: 409 }),
+          );
+        mock(getPaymentTypesAvailability).mockRejectedValue(
+          new Errorx({ code: 'EasyCreditUnavailable', message: 'down', httpErrorStatus: 503 }),
+        );
+        client.getPayment.mockResolvedValue(ec('PREAUTHORIZED'));
+
+        await expect(handleAuthorizeECPayment(PAYMENT_ID)).rejects.toMatchObject({ httpErrorStatus: 503 });
+
+        expect(log.warn).toHaveBeenCalledWith('Could not unfreeze the cart of the open attempt', expect.anything());
+      });
+
+      it('keeps the freeze of a cart it did not freeze on a retryable error', async () => {
+        applyCartState();
+        mock(getPaymentTypesAvailability).mockRejectedValue(
+          new Errorx({ code: 'EasyCreditUnavailable', message: 'down', httpErrorStatus: 503 }),
+        );
+        client.getPayment.mockResolvedValue(ec('PREAUTHORIZED'));
+
+        await expect(handleAuthorizeECPayment(PAYMENT_ID)).rejects.toMatchObject({ httpErrorStatus: 503 });
+
+        expect(writes()).toEqual([]);
+        expect(updateCart).not.toHaveBeenCalled();
+      });
+
+      it('keeps the cart frozen when the authorization request fails, as easyCredit may have received it', async () => {
+        setup({ cart: buildCart('Active') });
+        applyCartState();
+        client.getPayment.mockResolvedValue(ec('PREAUTHORIZED'));
+        client.authorizePayment.mockRejectedValue(
+          new Errorx({ code: 'GatewayTimeout', message: 'timeout', httpErrorStatus: 504 }),
+        );
+
+        await expect(handleAuthorizeECPayment(PAYMENT_ID)).rejects.toMatchObject({ httpErrorStatus: 504 });
+
+        expect(cartActions()).toEqual([['freezeCart']]);
+        expect(cart.cartState).toBe('Frozen');
+      });
+
+      it('fails a cart commercetools cannot freeze for a missing shipping address', async () => {
+        setup({ cart: { ...buildCart('Active'), shippingAddress: undefined as never } });
+        mock(updateCart)
+          .mockRejectedValueOnce(new Errorx({ code: 'InvalidOperation', message: 'no address', httpErrorStatus: 400 }))
+          .mockResolvedValue({});
+        client.getPayment.mockResolvedValue(ec('PREAUTHORIZED'));
+
+        await expect(handleAuthorizeECPayment(PAYMENT_ID)).rejects.toMatchObject({
+          errors: expect.arrayContaining([expect.objectContaining({ code: 'InvalidShippingAddress' })]),
+        });
+
+        expect(client.authorizePayment).not.toHaveBeenCalled();
+        expect(writes()).toEqual(['Failure']);
+      });
+
+      it('returns the commercetools error and keeps the attempt when the freeze conflicts', async () => {
+        setup({ cart: buildCart('Active') });
+        mock(updateCart).mockRejectedValueOnce(
+          new Errorx({ code: 'ConcurrentModification', message: 'conflict', httpErrorStatus: 409 }),
+        );
+        client.getPayment.mockResolvedValue(ec('PREAUTHORIZED'));
+
+        await expect(handleAuthorizeECPayment(PAYMENT_ID)).rejects.toMatchObject({ httpErrorStatus: 409 });
+
+        expect(client.authorizePayment).not.toHaveBeenCalled();
+        expect(writes()).toEqual([]);
       });
     });
 
@@ -1407,7 +1586,7 @@ describe('payment type sync before authorizing', () => {
     });
   });
 
-  describe('bill rules re-checked on authorize (frozen carts accept address and company updates)', () => {
+  describe('cart rules re-checked on authorize (the cart stays editable until the authorization)', () => {
     const billCart = (overrides: Partial<TestCart> & Record<string, unknown>): TestCart => ({
       ...buildCart(),
       ...overrides,
@@ -1507,25 +1686,26 @@ describe('payment type sync before authorizing', () => {
       expect(writes()).toEqual([]);
     });
 
-    it('authorizes an installment payment as before when the addresses differ', async () => {
+    it('fails an installment payment too when the addresses differ after init', async () => {
       setup({ method: INSTALLMENT, cart: billCart({ shippingAddress: { ...address, streetName: 'Anders' } }) });
       client.getPayment.mockResolvedValue(ec('PREAUTHORIZED', 100, INSTALLMENT));
 
-      const err = await settle(handleAuthorizeECPayment(PAYMENT_ID));
+      await expect(handleAuthorizeECPayment(PAYMENT_ID)).rejects.toMatchObject({
+        errors: expect.arrayContaining([expect.objectContaining({ code: 'AddressesUnmatched' })]),
+      });
 
-      expect(err).toBeUndefined();
-      expect(client.authorizePayment).toHaveBeenCalledTimes(1);
-      expect(writes()).toEqual(['Pending']);
+      expect(client.authorizePayment).not.toHaveBeenCalled();
+      expect(writes()).toEqual(['Failure']);
     });
 
-    it('reads the cart once on the way to the authorization request', async () => {
+    it('reads the cart for the freeze and once more for the checks before the authorization request', async () => {
       setup({ method: BILL });
       client.getPayment.mockResolvedValue(ec('PREAUTHORIZED', 100, BILL));
 
       await settle(handleAuthorizeECPayment(PAYMENT_ID));
 
       expect(client.authorizePayment).toHaveBeenCalledTimes(1);
-      expect(getCartByPaymentId).toHaveBeenCalledTimes(1);
+      expect(getCartByPaymentId).toHaveBeenCalledTimes(2);
     });
   });
 });

@@ -366,7 +366,7 @@ const releaseCart = async (cart: Cart, changes: ConnectorCartChanges[]): Promise
   }
 };
 
-// An open attempt owns the freeze, and an authorized one needs the frozen cart for its order.
+// An open attempt may still need its placeholder, and a Pending or authorized one needs the frozen cart for its order.
 const holdsCart = (payment: Payment): boolean => {
   const state = getTransaction(payment)?.state;
   return (
@@ -429,8 +429,8 @@ const getAbandonedAttemptState = async (payment: Payment): Promise<AbandonedAtte
   }
 };
 
-// An express attempt left without a callback keeps the cart frozen with the placeholder, which the regular address checks
-// reject. The payment type check only ends attempts that are over; a create also ends an open one, as a type switch does
+// An express attempt left without a callback keeps the placeholder on the cart, which the regular address checks reject.
+// The payment type check only ends attempts that are over; a create also ends an open one, as a type switch does
 // (discardStaleAttempts), and throws PaymentInProgress for a live one.
 const getPlaceholderOwners = async (cart: Cart): Promise<Payment[]> => {
   const owners: Payment[] = [];
@@ -545,7 +545,7 @@ const pickShippingMethod = (matching: ShippingMethod[], currentId?: string): Shi
   matching.find(({ id }) => id === currentId) ?? matching.find(({ isDefault }) => isDefault) ?? matching[0];
 
 // easyCredit rejects a PATCH that raises the amount, so like the Magento plugin the express init already includes the
-// shipping costs of the default method. Without a matching method the cart is frozen without one.
+// shipping costs of the default method. Without a matching method the cart gets none.
 const pickExpressInitShippingMethod = async (cart: Cart): Promise<string | undefined> => {
   if (cart.shippingInfo || cart.shippingMode === 'Multiple') {
     return undefined;
@@ -573,40 +573,42 @@ const assertExpressShippingMethodSettable = (cart: Cart, { express = false }: Ex
   }
 };
 
-// Handle payment creation logic
-// Default strategy, and a cart the shop froze keeps its own. A total changed afterwards fails the authorization with AmountMismatch.
+// The cart stays editable until the authorization freezes it. commercetools sets a shipping method only on a cart with a
+// shipping address, so an express cart without one gets the placeholder, which the express return replaces.
+// A cart the shop froze keeps its freeze; a HardFreeze cart without shipping method was refused before.
 // Returns what the connector added, so the cleanup removes only that.
-const freezeCart = async (
+const addExpressDefaults = async (
   cart: Cart,
   { express = false }: ExpressOptions = {},
 ): Promise<{ cart: Cart; added: ConnectorCartChanges }> => {
-  const shippingMethodId = express ? await pickExpressInitShippingMethod(cart) : undefined;
-  const shippingMethod: CartUpdateAction[] = shippingMethodId
-    ? [{ action: 'setShippingMethod', shippingMethod: { typeId: 'shipping-method', id: shippingMethodId } }]
-    : [];
-
-  // SoftFreeze still accepts a shipping method; a HardFreeze cart without one was refused before.
-  if (cart.cartState === CTCartState.Frozen) {
-    return {
-      cart: shippingMethod.length > 0 ? await updateCart(cart, shippingMethod) : cart,
-      added: { placeholder: false, shippingMethodId },
-    };
+  if (!express) {
+    return { cart, added: { placeholder: false } };
   }
 
-  // commercetools cannot freeze a cart without shipping address; the express return replaces this placeholder.
-  const addedPlaceholder = express && !cart.shippingAddress;
-  const placeholderAddress: CartUpdateAction[] = addedPlaceholder
-    ? [{ action: 'setShippingAddress', address: { country: EXPRESS_PLACEHOLDER_COUNTRY } }]
-    : [];
+  const shippingMethodId = await pickExpressInitShippingMethod(cart);
+  const addedPlaceholder = !cart.shippingAddress;
+  const actions: CartUpdateAction[] = [
+    ...(addedPlaceholder
+      ? [{ action: 'setShippingAddress' as const, address: { country: EXPRESS_PLACEHOLDER_COUNTRY } }]
+      : []),
+    ...(shippingMethodId
+      ? [
+          {
+            action: 'setShippingMethod' as const,
+            shippingMethod: { typeId: 'shipping-method' as const, id: shippingMethodId },
+          },
+        ]
+      : []),
+  ];
 
   return {
-    cart: await updateCart(cart, [...placeholderAddress, ...shippingMethod, { action: 'freezeCart' }]),
+    cart: actions.length > 0 ? await updateCart(cart, actions) : cart,
     added: { placeholder: addedPlaceholder, shippingMethodId },
   };
 };
 
 // Without a transaction the payment is an orphan on the cart. Unfreeze first, as removePayment on a frozen cart is undocumented.
-const unfreezeAfterFailedCreate = async (
+const restoreAfterFailedCreate = async (
   cart: Cart,
   owned: ConnectorCartChanges,
   orphanPaymentId?: string,
@@ -614,11 +616,16 @@ const unfreezeAfterFailedCreate = async (
   const orphanCleanup: CartUpdateAction[] = orphanPaymentId
     ? [{ action: 'removePayment', payment: { typeId: 'payment', id: orphanPaymentId } }]
     : [];
+  const actions = [...releaseCartActions(cart, [owned]), ...orphanCleanup];
+
+  if (actions.length === 0) {
+    return;
+  }
 
   try {
-    await updateCart(cart, [...releaseCartActions(cart, [owned]), ...orphanCleanup]);
+    await updateCart(cart, actions);
   } catch (cleanupError: unknown) {
-    log.error('Failed to unfreeze the cart after a failed payment creation', cleanupError);
+    log.error('Failed to restore the cart after a failed payment creation', cleanupError);
   }
 };
 
@@ -631,6 +638,10 @@ const mergeCartChanges = (added: ConnectorCartChanges, inherited: ConnectorCartC
 const getItemIds = ({ lineItems, customLineItems }: Cart): string =>
   [...lineItems, ...customLineItems].map(({ id }) => id).join(',');
 
+// What the cart rules depend on, to re-validate only a cart that changed since the last check.
+const getCheckedState = (cart: Cart): string =>
+  [cart.totalPrice.centAmount, cart.totalPrice.currencyCode, getItemIds(cart)].join('|');
+
 // Regular creates pass the shop's customerRelationship; express derives it from commercetools.
 const createPaymentForCart = async (
   cartId: string,
@@ -640,7 +651,7 @@ const createPaymentForCart = async (
   customerRelationship?: ECTransactionCustomerRelationship,
 ): Promise<PaymentResponse> => {
   let cart: Cart | null = null;
-  let shouldUnfreezeCart = false;
+  let shouldRestoreCart = false;
   let owned: ConnectorCartChanges = { placeholder: false };
   // Id of a payment that is attached to the cart but has no transaction written yet
   const orphan: { paymentId?: string } = {};
@@ -656,26 +667,23 @@ const createPaymentForCart = async (
     }
     await validateCart(cart, paymentType, options);
     assertExpressShippingMethodSettable(cart, options);
-    const { centAmount, currencyCode } = cart.totalPrice;
-    const itemIds = getItemIds(cart);
+    let checkedState = getCheckedState(cart);
 
     // After validation, so a rejected request leaves the cart untouched. The re-validation below covers an unfreeze
     // that repriced the cart.
     const discard = await discardStaleAttempts(cart);
-    const frozen = await freezeCart(discard.cart, options);
-    cart = frozen.cart;
-    owned = mergeCartChanges(frozen.added, discard.inherited);
-    shouldUnfreezeCart = true;
+    const prepared = await addExpressDefaults(discard.cart, options);
+    cart = prepared.cart;
+    owned = mergeCartChanges(prepared.added, discard.inherited);
+    shouldRestoreCart = true;
 
-    // Freezing can reprice the cart or add a 0 € gift line item, so the checks above may no longer hold.
-    if (
-      cart.totalPrice.centAmount !== centAmount ||
-      cart.totalPrice.currencyCode !== currencyCode ||
-      getItemIds(cart) !== itemIds
-    ) {
+    // The shipping costs, an unfreeze or a 0 € gift line item can change the cart, so the checks above may no longer hold.
+    if (getCheckedState(cart) !== checkedState) {
       await validateCart(cart, paymentType, options);
+      checkedState = getCheckedState(cart);
     }
 
+    const plannedAmount = cart.totalPrice;
     const ctPayment = await createPayment(
       mapCTCartToCTPayment(cart, paymentType, {
         ...options,
@@ -685,6 +693,21 @@ const createPaymentForCart = async (
     );
     cart = await updateCart(cart, [{ action: 'addPayment', payment: { typeId: 'payment', id: ctPayment.id } }]);
     orphan.paymentId = ctPayment.id;
+
+    // An Active cart is recalculated on every update, so attaching the payment can apply a price or discount change.
+    if (getCheckedState(cart) !== checkedState) {
+      await validateCart(cart, paymentType, options);
+    }
+    const amountPlannedSync: PaymentUpdateAction[] =
+      cart.totalPrice.centAmount !== plannedAmount.centAmount ||
+      cart.totalPrice.currencyCode !== plannedAmount.currencyCode
+        ? [
+            {
+              action: 'changeAmountPlanned',
+              amount: { currencyCode: cart.totalPrice.currencyCode, centAmount: cart.totalPrice.centAmount },
+            },
+          ]
+        : [];
 
     const ecPayment = await initEasyCreditClient().createPayment(
       await mapCTCartToECPayment(
@@ -703,6 +726,7 @@ const createPaymentForCart = async (
         : CTTransactionState.Initial;
 
     await updatePayment(ctPayment, [
+      ...amountPlannedSync,
       {
         action: 'addTransaction',
         transaction: {
@@ -739,9 +763,9 @@ const createPaymentForCart = async (
   } catch (error: unknown) {
     log.error(`Error in ${options.express ? 'handleCreateExpressPayment' : 'handleCreatePayment'}`, error);
 
-    // Validation failures must leave even an already frozen cart untouched.
-    if (shouldUnfreezeCart && cart?.cartState === CTCartState.Frozen) {
-      await unfreezeAfterFailedCreate(cart, owned, orphan.paymentId);
+    // A failure before the first cart change leaves the cart untouched.
+    if (shouldRestoreCart && cart) {
+      await restoreAfterFailedCreate(cart, owned, orphan.paymentId);
     }
 
     throw error;
@@ -1175,7 +1199,8 @@ const isStaleAttempt = async (payment: Payment): Promise<boolean> => {
 
 // The shopper switched the payment type in the shop checkout while the cart still holds an earlier attempt.
 // Pass 1 only reads, so a refusal mutates nothing; pass 2 fails the stale transactions and replaces them in one cart update.
-// A placeholder added for a discarded express attempt stays, as the cart is refrozen, and passes to the new attempt.
+// A placeholder added for a discarded express attempt stays and passes to the new attempt. A cart the shop froze is
+// refrozen with its strategy.
 const discardStaleAttempts = async (cart: Cart): Promise<{ cart: Cart; inherited: ConnectorCartChanges }> => {
   const discarded: string[] = [];
   const discardedChanges: ConnectorCartChanges[] = [];
@@ -1313,21 +1338,76 @@ const assertAuthorizedAmountMatches = async (paymentId: string, ecPayment: ECGet
   }
 };
 
-// A frozen cart still accepts address and company updates, so the bill rules can break after init. Express skipped the
-// address checks at init, so they run here for every type. Only runs for an Initial transaction, so a concurrent
-// authorize that wrote Pending keeps its attempt.
+// The cart stayed editable since init, so items, limits and addresses are checked again for the final type; express
+// skipped the address checks at init. Only fails an Initial transaction, so a concurrent authorize that wrote Pending
+// keeps its attempt.
 const assertCartRulesHold = async (
   paymentId: string,
   cart: Cart,
   paymentType: ECTransactionPaymentType,
 ): Promise<void> => {
   try {
-    validateCartData(cart, paymentType, { webShopId: readConfiguration().easyCredit.webShopId });
+    await validateCart(cart, paymentType);
   } catch (error: unknown) {
     if (failsTransaction(error)) {
       await failTransactionQuietly(paymentId, CTTransactionState.Initial);
     }
     throw error;
+  }
+};
+
+// Keeps the cart as checked while the authorization request is out. Returns whether this call froze it.
+// commercetools refuses to freeze a cart without shipping address, and such a cart fails the cart rules.
+const freezeForAuthorization = async (paymentId: string, paymentType: ECTransactionPaymentType): Promise<boolean> => {
+  const cart = await getCartByPaymentId(paymentId);
+
+  if (cart.cartState === CTCartState.Frozen) {
+    return false;
+  }
+
+  try {
+    await updateCart(cart, [{ action: 'freezeCart' }]);
+  } catch (error: unknown) {
+    if ((error as Partial<Errorx>)?.httpErrorStatus === 400) {
+      await assertCartRulesHold(paymentId, cart, paymentType);
+    }
+    throw error;
+  }
+
+  return true;
+};
+
+// A retryable failure before the request keeps the attempt open, so the shopper can edit the cart again. A Pending or
+// authorized attempt on the same cart keeps the freeze for its order.
+const unfreezeCartOfOpenAttempt = async (paymentId: string): Promise<void> => {
+  try {
+    if (getTransaction(await getPaymentById(paymentId))?.state !== CTTransactionState.Initial) {
+      return;
+    }
+
+    const cart = await findCartByPaymentId(paymentId);
+
+    if (cart?.cartState !== CTCartState.Frozen) {
+      return;
+    }
+
+    for (const { id } of cart.paymentInfo?.payments ?? []) {
+      if (id !== paymentId) {
+        const other = await getPaymentById(id);
+        const state = getTransaction(other)?.state;
+
+        if (
+          isEasyCreditPayment(other) &&
+          (state === CTTransactionState.Pending || state === CTTransactionState.Success)
+        ) {
+          return;
+        }
+      }
+    }
+
+    await updateCart(cart, [{ action: 'unfreezeCart' }]);
+  } catch (error: unknown) {
+    log.warn('Could not unfreeze the cart of the open attempt', { paymentId, error });
   }
 };
 
@@ -1933,7 +2013,7 @@ const prepareExpressAuthorization = async (
   }
 };
 
-// First authorize call of an Initial transaction: check the cart, send the authorization request, record Pending.
+// First authorize call of an Initial transaction: freeze and check the cart, send the authorization request, record Pending.
 const requestAuthorization = async (
   paymentId: string,
   technicalTransactionId: string,
@@ -1942,19 +2022,32 @@ const requestAuthorization = async (
   deadline: number,
   express: boolean,
 ): Promise<void> => {
-  const checked = express ? await prepareExpressAuthorization(paymentId, ecPayment, paymentType, deadline) : ecPayment;
-  const cart = await assertAmountMatches(paymentId, checked, CTTransactionState.Initial);
-  if (express) {
-    // This is the cart the request is sent for; the address may have changed since the first check.
-    await assertExpressAddressOnCart(paymentId, cart, getExpressAddress(checked));
-  }
-  if (express || paymentType === ECTransactionPaymentType.ECTransactionBillPayment) {
+  const froze = await freezeForAuthorization(paymentId, paymentType);
+  let remaining: number;
+
+  try {
+    const checked = express
+      ? await prepareExpressAuthorization(paymentId, ecPayment, paymentType, deadline)
+      : ecPayment;
+    const cart = await assertAmountMatches(paymentId, checked, CTTransactionState.Initial);
+    if (express) {
+      // This is the cart the request is sent for; the address may have changed since the first check.
+      await assertExpressAddressOnCart(paymentId, cart, getExpressAddress(checked));
+    }
     await assertCartRulesHold(paymentId, cart, paymentType);
+    remaining = deadline - Date.now();
+    if (remaining <= 0) {
+      throw authorizationTimeoutError();
+    }
+  } catch (error: unknown) {
+    // A failed transaction released the cart already. After the request below the cart stays frozen, as easyCredit may
+    // authorize it.
+    if (froze) {
+      await unfreezeCartOfOpenAttempt(paymentId);
+    }
+    throw error;
   }
-  const remaining = deadline - Date.now();
-  if (remaining <= 0) {
-    throw authorizationTimeoutError();
-  }
+
   await initEasyCreditClient().authorizePayment(technicalTransactionId, paymentId, AbortSignal.timeout(remaining));
   // The request is out, but the transaction was Initial until now: a concurrent create or switch may have discarded
   // it. A fast callback may have written Success already, which a waiting caller's poll then sees at once.
