@@ -8,8 +8,8 @@ import {
   WidgetComponentOptions,
 } from '../types/main';
 
-// Routes of the commercetools Frontend template.
-const CART_PATHS = ['/cart', '/checkout'];
+// Cart and checkout routes of the commercetools Frontend template, with an optional locale such as /de or /en-GB.
+const CART_PATH = /^(\/[a-zA-Z]{2}([-_][a-zA-Z]{2})?)?\/(cart|checkout)\/?$/;
 
 export class ECWidgetComponentBuilder implements WidgetComponentBuilder {
   constructor(private readonly baseOptions: WebComponentOptions) {}
@@ -69,8 +69,7 @@ export class ECWidgetComponent implements WidgetComponent {
     if (placement === 'PDP' || placement === 'CART') {
       return placement;
     }
-    const path = window.location.pathname.replace(/(.)\/$/, '$1');
-    return CART_PATHS.includes(path) ? 'CART' : 'PDP';
+    return CART_PATH.test(window.location.pathname) ? 'CART' : 'PDP';
   }
 
   // paymentTypes comes from the processor: the types checkout offers. Older processors don't send it, and the

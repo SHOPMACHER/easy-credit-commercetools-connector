@@ -95,13 +95,13 @@ The widget must know if it is on a product page (PDP) or in the cart. There are 
   ```
 
 - **The widget guesses from the page path.** If the shop does not pass `placement`, the widget reads the path of the current page (`location.pathname`) and sends the result as `placement`. The path itself never leaves the browser. The widget uses these rules:
-  - The path is exactly `/cart` or `/checkout` (a trailing `/` is allowed): cart.
-  - Every other path: PDP. This includes `/p/<sku>` and `/`.
-  - The match is exact and case-sensitive. `/de/cart`, `/Cart` and `/warenkorb` count as PDP.
+  - The path is `/cart` or `/checkout`, optionally after one locale segment such as `/de`, `/en-GB` or `/de_DE` (a trailing `/` is allowed): cart. For example `/cart`, `/de/cart/` and `/en/checkout`.
+  - Every other path: PDP. This includes `/p/<sku>`, `/de/p/<sku>` and `/`.
+  - `cart` and `checkout` are case-sensitive and must be the whole segment. `/Cart`, `/warenkorb`, `/de/warenkorb` and `/shop/de/cart` count as PDP.
 
 The guess fits the routes of the commercetools Frontend template. It has an effect only if `WIDGET_VISIBILITY` is `PDP` or `CART`. With the default `PDP_AND_CART`, the widget shows on all pages, as before.
 
-**Wrong guess.** If your cart has another path, for example `/warenkorb` or a locale prefix like `/de/cart`, the widget treats your cart page as a PDP. Then:
+**Wrong guess.** If your cart has another path, for example `/warenkorb` or `/shop/cart`, the widget treats your cart page as a PDP. Then:
 
 - With `WIDGET_VISIBILITY=PDP`, the widget **shows in your cart**.
 - With `WIDGET_VISIBILITY=CART`, the widget **does not show in your cart**.
