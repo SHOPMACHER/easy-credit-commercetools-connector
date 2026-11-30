@@ -38,6 +38,7 @@
  *      .then(builder => {
  *          const widgetElement = builder.build({
  *            amount: 100,
+ *            placement: "PDP", // Optional, else guessed from the page path
  *          });
  *          widgetElement.mount('#widget-component')
  *    });
@@ -96,7 +97,9 @@ export interface SummaryComponentBuilder {
 }
 
 export interface WidgetComponent {
-  mount(selector: string): void;
+  // Resolves true when a widget shows, after it has rendered, and false when none shows. Never rejects.
+  // A later mount of the same container replaces the widget; an overtaken mount resolves with its result.
+  mount(selector: string | Element): Promise<boolean>;
 }
 
 export interface WidgetComponentBuilder {
@@ -161,6 +164,8 @@ export type LabelComponentOptions = {
 
 export type WidgetComponentOptions = {
   amount: number;
+  // Where the widget is mounted. Optional: without it, /cart and /checkout count as CART and every other path as PDP.
+  placement?: 'PDP' | 'CART';
 };
 
 export type ExpressButtonPlacement = 'PDP' | 'CART';
@@ -182,6 +187,8 @@ export type ExpressButtonBaseOptions = {
     urlCancellation: string;
     urlDenial: string;
   };
+  // true: the button fills the width of its container. Default: easyCredit's fixed width, centered.
+  fullWidth?: boolean;
   onLoading?: () => void;
   onError: (error: ExpressButtonError) => void;
   onSuccess: (response: CreatePaymentResponse) => void;
@@ -197,8 +204,9 @@ export type ExpressButtonComponentOptions = ExpressButtonBaseOptions &
   );
 
 export interface ExpressButtonComponent {
-  // Resolves true when a button was rendered, so the shop can hide the container without a second lookup.
-  mount(selector: string): Promise<boolean>;
+  // Resolves true when a button shows, after it has rendered, so the shop can hide the container without a second
+  // lookup. Resolves false for no button, also for an amount of 0 or less. Never rejects.
+  mount(selector: string | Element): Promise<boolean>;
   // PDP only: updates the amount of the mounted button without a remount. Resolves true when a button is shown.
   setAmount(amount: number): Promise<boolean>;
 }
