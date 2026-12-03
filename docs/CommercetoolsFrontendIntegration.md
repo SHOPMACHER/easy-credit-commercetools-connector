@@ -202,7 +202,8 @@ If commercetools Checkout is enabled in your project, the Session API can check 
 > - Create a dedicated API client for the easyCredit calls of the BFF. Give it these scopes:
 >   - `manage_sessions`: the BFF creates the checkout session.
 >   - `view_orders`: the BFF reads the cart and its payments. The expansion of `paymentInfo.payments[*]` needs only the scope of the cart, see [Reference Expansion](https://docs.commercetools.com/api/general-concepts#reference-expansion).
-> - Authorize needs only an active token with at least one scope, see [Authorize Payment](./AuthorizePayment.md#conditions). The BFF does not capture or refund, so it does not need `manage_payments`.
+> - Authorize needs only an active token with at least one scope, see [Authorize Payment](./AuthorizePayment.md#conditions). A BFF that does not capture or refund does not need `manage_payments`.
+> - If your BFF calls refund or capture, its API client also needs one of the scopes `manage_payments`, `manage_checkout_payment_intents` or `manage_project`, see [Back-office API client](#back-office-api-client). Without one of them, the processor returns `401 invalid_token`. A commercetools API client keeps the scopes it was created with, so create a new client with these scopes.
 > - Cache the token until it expires. commercetools Frontend stops external calls of an extension after 8 seconds ([Extensions](https://docs.commercetools.com/frontend-development/extensions)). A new token for each call uses part of that time.
 
 ### Back-office API client
