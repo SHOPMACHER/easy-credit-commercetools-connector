@@ -520,7 +520,7 @@ describe('payment type availability', () => {
       await handleCreatePayment('cart123', redirectLinks, shopRelationship, BILL);
 
       expect(createECPaymentMock).toHaveBeenCalledWith(expect.objectContaining({ paymentType: 'BILL_PAYMENT' }));
-      expect(updateCart).toHaveBeenNthCalledWith(1, expect.anything(), [{ action: 'freezeCart' }]);
+      expect(updateCart).not.toHaveBeenCalledWith(expect.anything(), [{ action: 'freezeCart' }]);
     });
 
     describe.each([
@@ -729,7 +729,7 @@ describe('payment type availability', () => {
       }
     });
 
-    it('should not create the payment if a voucher is added between the check and the freeze', async () => {
+    it('should not start the easyCredit transaction if a voucher is added before the payment is attached', async () => {
       jest.mocked(getCartById).mockResolvedValue(mockCart(500));
       jest
         .mocked(updateCart)
@@ -738,10 +738,11 @@ describe('payment type availability', () => {
       await expect(getErrorCodes(createBillPayment())).resolves.toEqual([
         { code: 'ConcurrentModification', httpErrorStatus: 409 },
       ]);
-      // The freeze failed, so the cart is still active and must not be unfrozen.
+      // The addPayment failed, so the cart holds nothing to clean up. A later voucher fails the authorization.
       expect(updateCart).toHaveBeenCalledTimes(1);
-      expect(updateCart).toHaveBeenCalledWith(expect.anything(), [{ action: 'freezeCart' }]);
-      expect(createPayment).not.toHaveBeenCalled();
+      expect(updateCart).toHaveBeenCalledWith(expect.anything(), [
+        { action: 'addPayment', payment: { typeId: 'payment', id: 'payment123' } },
+      ]);
       expect(createECPaymentMock).not.toHaveBeenCalled();
     });
 

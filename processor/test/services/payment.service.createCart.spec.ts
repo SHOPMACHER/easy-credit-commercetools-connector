@@ -5,7 +5,6 @@ import * as webshopService from '../../src/services/webshop.service';
 import { getCartById, updateCart } from '../../src/commercetools/cart.commercetools';
 import { createPayment, updatePayment } from '../../src/commercetools/payment.commercetools';
 import { getCustomObjectByKey } from '../../src/commercetools/customObject.commercetools';
-import { getProductTypesByKeys } from '../../src/commercetools/productType.commercetools';
 import { resetPaymentTypeRestrictionCache } from '../../src/services/paymentTypeRestriction.service';
 import { initEasyCreditClient } from '../../src/client/easycredit.client';
 import { ECTransactionPaymentType } from '../../src/types/payment.types';
@@ -76,17 +75,13 @@ const getErrorCodes = async (promise: Promise<unknown>) => {
   throw error;
 };
 
-describe('handleCreatePayment re-validates a cart repriced by the freeze', () => {
+describe('handleCreatePayment leaves the cart editable', () => {
   let availabilitySpy: jest.SpiedFunction<typeof webshopService.getPaymentTypesAvailability>;
   let createECPaymentMock: jest.Mock;
 
-  // The cart that freezeCart (updateCart) returns, possibly with another total.
-  const mockFlow = (validated: Cart, frozen: Cart) => {
-    jest.mocked(getCartById).mockResolvedValue(validated);
-    jest.mocked(updateCart).mockImplementation(async (_cart, actions) => {
-      const isFreeze = actions.some((a) => a.action === 'freezeCart');
-      return (isFreeze ? frozen : { ...frozen, cartState: 'Active' }) as Cart;
-    });
+  const mockFlow = (cart: Cart) => {
+    jest.mocked(getCartById).mockResolvedValue(cart);
+    jest.mocked(updateCart).mockImplementation(async () => cart);
     jest.mocked(createPayment).mockResolvedValue({ id: 'payment123' } as Awaited<ReturnType<typeof createPayment>>);
     jest.mocked(updatePayment).mockResolvedValue({ id: 'payment123' } as Awaited<ReturnType<typeof updatePayment>>);
     jest
@@ -95,6 +90,8 @@ describe('handleCreatePayment re-validates a cart repriced by the freeze', () =>
         ReturnType<typeof getCustomObjectByKey>
       >);
   };
+
+  const cartActions = () => jest.mocked(updateCart).mock.calls.flatMap(([, a]) => a.map(({ action }) => action));
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -113,89 +110,36 @@ describe('handleCreatePayment re-validates a cart repriced by the freeze', () =>
     availabilitySpy = jest.spyOn(webshopService, 'getPaymentTypesAvailability');
   });
 
-  it('rejects a repriced Active cart above the bill maximum (Active -> freezeCart) and unfreezes it', async () => {
-    const frozen = buildCart('Frozen', 510000);
-    mockFlow(buildCart('Active', 500000), frozen);
+  it.each([INSTALLMENT, BILL])('only attaches the %s payment to an Active cart and validates it once', async (type) => {
+    mockFlow(buildCart('Active', 50000));
+
+    await handleCreatePayment('cart123', redirectLinks, shopRelationship, type);
+
+    expect(cartActions()).toEqual(['addPayment']);
+    expect(availabilitySpy).toHaveBeenCalledTimes(1);
+    expect(createPayment).toHaveBeenCalledTimes(1);
+    expect(createECPaymentMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a cart the shop froze as it is', async () => {
+    const shopFrozen = { ...buildCart('Frozen', 500000), freezeStrategy: 'SoftFreeze' } as Cart;
+    mockFlow(shopFrozen);
+
+    await handleCreatePayment('cart123', redirectLinks, shopRelationship, BILL);
+
+    expect(cartActions()).toEqual(['addPayment']);
+    expect(availabilitySpy).toHaveBeenCalledTimes(1);
+    expect(createECPaymentMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects a cart above the bill maximum without touching it', async () => {
+    mockFlow(buildCart('Active', 510000));
 
     await expect(getErrorCodes(handleCreatePayment('cart123', redirectLinks, shopRelationship, BILL))).resolves.toEqual(
       [{ code: 'InvalidAmount', httpErrorStatus: 400 }],
     );
 
+    expect(updateCart).not.toHaveBeenCalled();
     expect(createPayment).not.toHaveBeenCalled();
-    expect(createECPaymentMock).not.toHaveBeenCalled();
-    expect(updateCart).toHaveBeenLastCalledWith(frozen, [{ action: 'unfreezeCart' }]);
-  });
-
-  it('keeps a cart the shop froze as it is, without re-freezing or re-validating', async () => {
-    const shopFrozen = { ...buildCart('Frozen', 500000), freezeStrategy: 'SoftFreeze' } as Cart;
-    mockFlow(shopFrozen, shopFrozen);
-
-    await handleCreatePayment('cart123', redirectLinks, shopRelationship, BILL);
-
-    const actions = jest.mocked(updateCart).mock.calls.flatMap(([, a]) => a.map(({ action }) => action));
-    expect(actions).toEqual(['addPayment']);
-    expect(availabilitySpy).toHaveBeenCalledTimes(1);
-    expect(createPayment).toHaveBeenCalledTimes(1);
-    expect(createECPaymentMock).toHaveBeenCalledTimes(1);
-  });
-
-  it('re-validates when only the currency differs', async () => {
-    mockFlow(buildCart('Active', 50000), buildCart('Frozen', 50000, 'USD'));
-
-    await expect(getErrorCodes(handleCreatePayment('cart123', redirectLinks, shopRelationship, BILL))).resolves.toEqual(
-      [expect.objectContaining({ httpErrorStatus: 400 })],
-    );
-
-    expect(createPayment).not.toHaveBeenCalled();
-    expect(updateCart).toHaveBeenLastCalledWith(expect.anything(), [{ action: 'unfreezeCart' }]);
-  });
-
-  it('creates the payment when the repriced total is still within the limits', async () => {
-    mockFlow(buildCart('Active', 50000), buildCart('Frozen', 60000));
-
-    await handleCreatePayment('cart123', redirectLinks, shopRelationship, INSTALLMENT);
-
-    expect(availabilitySpy).toHaveBeenCalledTimes(2);
-    expect(availabilitySpy).toHaveBeenLastCalledWith(600);
-    expect(createPayment).toHaveBeenCalledTimes(1);
-    expect(createECPaymentMock).toHaveBeenCalledTimes(1);
-  });
-
-  it.each([
-    ['a repriced total', 60000],
-    ['an unchanged total', 50000],
-  ])('rejects BILL_PAYMENT if the frozen cart gained an excluded item with %s and unfreezes it', async (_, cents) => {
-    const originalEnv = { ...process.env };
-    process.env.BILL_PAYMENT_EXCLUDED_PRODUCT_TYPES = 'voucher';
-    jest
-      .mocked(getProductTypesByKeys)
-      .mockResolvedValue([{ id: 'pt-voucher', key: 'voucher' }] as Awaited<ReturnType<typeof getProductTypesByKeys>>);
-    const physicalItem = { id: 'li-physical', productType: { typeId: 'product-type', id: 'pt-physical' } };
-    // For example a gift line item that a cart discount adds on recalculation.
-    const voucherItem = { id: 'li-voucher', productType: { typeId: 'product-type', id: 'pt-voucher' } };
-    const frozen = { ...buildCart('Frozen', cents), lineItems: [physicalItem, voucherItem] } as unknown as Cart;
-    mockFlow({ ...buildCart('Active', 50000), lineItems: [physicalItem] } as unknown as Cart, frozen);
-
-    try {
-      await expect(
-        getErrorCodes(handleCreatePayment('cart123', redirectLinks, shopRelationship, BILL)),
-      ).resolves.toEqual([{ code: 'BillPaymentExcludedItems', httpErrorStatus: 400 }]);
-    } finally {
-      process.env = originalEnv;
-    }
-
-    expect(availabilitySpy).toHaveBeenCalledTimes(2);
-    expect(createPayment).not.toHaveBeenCalled();
-    expect(createECPaymentMock).not.toHaveBeenCalled();
-    expect(updateCart).toHaveBeenLastCalledWith(frozen, [{ action: 'unfreezeCart' }]);
-  });
-
-  it('fetches the availability once when the total and the items are unchanged', async () => {
-    mockFlow(buildCart('Active', 50000), buildCart('Frozen', 50000));
-
-    await handleCreatePayment('cart123', redirectLinks, shopRelationship, INSTALLMENT);
-
-    expect(availabilitySpy).toHaveBeenCalledTimes(1);
-    expect(createPayment).toHaveBeenCalledTimes(1);
   });
 });

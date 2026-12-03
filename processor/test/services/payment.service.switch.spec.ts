@@ -1059,7 +1059,7 @@ describe('handleCreatePayment discarding stale attempts', () => {
     expect(createPayment).toHaveBeenCalledTimes(1);
   });
 
-  it('only removes the stale attempts when the cart is not frozen, and freezes it afterwards', async () => {
+  it('only removes the stale attempts when the cart is not frozen, and leaves it Active', async () => {
     const cart = staleCart([OLD], { cartState: 'Active', freezeStrategy: undefined });
     mock(getCartById).mockResolvedValue(cart);
     givenPayments(stale(OLD, 'Initial'));
@@ -1067,7 +1067,8 @@ describe('handleCreatePayment discarding stale attempts', () => {
     await create(BILL);
 
     expect(updateCart).toHaveBeenNthCalledWith(1, cart, removeActions(OLD));
-    expect(updateCart).toHaveBeenNthCalledWith(2, cart, [{ action: 'freezeCart' }]);
+    expect(updateCart).toHaveBeenNthCalledWith(2, cart, addPaymentActions);
+    expect(updateCart).not.toHaveBeenCalledWith(expect.anything(), [{ action: 'freezeCart' }]);
   });
 
   it.each(['SoftFreeze', 'HardFreeze', undefined])(

@@ -28,10 +28,10 @@ To use this function, these conditions must be true:
 
 1. **Get `cart`**: Get the CT `cart` instance with the `cartId`. If the selected payment type is off in the connector configuration (`INSTALLMENT_PAYMENT_ENABLED=0` or `BILL_PAYMENT_ENABLED=0`), the connector rejects the request before it reads the cart. If the cart of the session holds the placeholder address of an abandoned express attempt, the connector first ends that attempt. While easyCredit can still authorize the attempt, the connector refuses the request with `400 PaymentInProgress`. See [Abandoned attempt](./CreateExpressPayment.md#abandoned-attempt).
 2. **Check payment type availability, then the cart**: The connector checks the selected payment type, see [Payment type availability](#payment-type-availability). Then the connector validates the addresses and the currency. The connector gets the cart again for this request. It therefore also checks items that you added after the GET payment method call.
-3. **Discard stale attempts and freeze the cart**: The connector discards or refuses earlier easyCredit payments on the cart, see [Switching in the shop checkout](#switching-in-the-shop-checkout). Then it freezes the cart, see [Cart freeze](#cart-freeze).
+3. **Discard stale attempts**: The connector discards or refuses earlier easyCredit payments on the cart, see [Switching in the shop checkout](#switching-in-the-shop-checkout). The cart stays `Active`, see [Cart freeze](#cart-freeze).
 4. **Create CT Payment**: Create the payment from the cart and attach it to the cart. `paymentMethodInfo` records the selected type, see [Stored payment method](#stored-payment-method).
 5. **Create EC transaction**: Convert the CT data into EC data (the `paymentType` included). Create the transaction. `paymentSwitchPossible` is `true` only if `BILL_PAYMENT_ENABLED=1`. The connector then supports a switch between installment and pay by invoice, if easyCredit offers one on its page. See [Switching on the easyCredit page](#switching-on-the-easycredit-page).
-6. **Add CT transaction**: Add an `Authorization` transaction to the CT payment. Its `interactionId` is the easyCredit `transactionId`. The `technicalTransactionId` is in a custom field. The state is `Initial`. If easyCredit answers with a negative decision, the state is `Failure`. The API then returns `400 TransactionNotSuccess` and unfreezes the cart.
+6. **Add CT transaction**: Add an `Authorization` transaction to the CT payment. Its `interactionId` is the easyCredit `transactionId`. The `technicalTransactionId` is in a custom field. The state is `Initial`. If easyCredit answers with a negative decision, the state is `Failure`. The API then returns `400 TransactionNotSuccess`.
 
 ![Create payment flow](./assets/easycredit-create-payment-flow.png)
 <br />
@@ -51,34 +51,31 @@ The connector treats every `method` other than `BILL_PAYMENT` as `INSTALLMENT_PA
 
 ## Cart freeze
 
-**Freeze.** The connector freezes the cart when it creates the payment:
+**No freeze at creation.** The connector does not freeze the cart when it creates the payment. The shopper can still change the cart, also after leaving the easyCredit page with the browser Back button. A cart that the shop froze before keeps its freeze and its strategy.
 
-- A cart that is not frozen gets the default strategy (`SoftFreeze`), as in earlier versions.
-- A cart that is already frozen keeps its strategy.
-- With `SoftFreeze`, you can still change the shipping method and remove discount codes (commercetools Cart freeze documentation).
+**Freeze at authorization.** [Authorize Payment](./AuthorizePayment.md#workflow) freezes the cart with the default strategy (`SoftFreeze`) before it checks it. It then checks that the cart total, the CT transaction amount and the easyCredit order value are identical, and validates the cart again for the final payment type. If the cart changed after the payment started, the connector rejects the payment, for example with `400 AmountMismatch`, sets the transaction to `Failure` and unfreezes the cart. The shopper then starts the easyCredit payment again.
 
-**Checks at authorization.** The authorization checks that the cart is still frozen. It also checks that the cart total, the CT transaction amount and the easyCredit order value are identical. If the cart total changed after the payment started, the connector rejects the payment with `400 AmountMismatch`. It sets the transaction to `Failure`. See [Authorize Payment](./AuthorizePayment.md#workflow).
-
-**Checks on the frozen cart.** The commercetools documentation says that unfreezing can reprice a cart. It does not say this for freezing. Thus the connector assumes that the frozen cart can differ from the validated cart. For example, a cart discount can add a gift line item. If the total, the currency or the line items differ, the connector validates the frozen cart again:
+**Checks after a cart change.** If the stale-attempt cleanup, the express defaults or attaching the payment change the cart, and the total, the currency or the line items differ, the connector validates the cart again. Unfreezing a cart the shop froze can reprice it, and a shipping method adds costs. commercetools recalculates an `Active` cart with every update, so a price or discount that changed since the last cart update applies when the connector attaches the payment. The connector validates:
 
 - the limits
 - the payment type availability
 - the [excluded cart items](./GetPaymentMethod.md#excluded-cart-items)
 
-If this validation fails, the connector creates no payment and unfreezes the cart again.
+If this validation fails, the connector starts no easyCredit transaction and removes what it added to the cart. If attaching the payment changed the total, the connector sets the `amountPlanned` of the payment to the new total, so it matches the `Authorization` transaction and the refund limit.
 
-**Unfreeze after a failure.**
+**Cleanup after a failure.**
 
-- If a validation before the freeze fails (addresses, currency, payment type availability), the cart stays as it is. This includes a cart that was already frozen.
-- After the freeze, every failure of the request unfreezes the cart again.
-- Until the connector writes the CT `Authorization` transaction, the CT payment is an orphan on the cart. If the easyCredit call fails, or the write of that transaction fails, the connector also removes the payment from the cart. It does this in the same update that unfreezes the cart.
-- A negative decision writes a `Failure` transaction and only unfreezes the cart.
+- If a validation before the first cart change fails (addresses, currency, payment type availability), the cart stays as it is.
+- Until the connector writes the CT `Authorization` transaction, the CT payment is an orphan on the cart. If the easyCredit call fails, or the write of that transaction fails, the connector removes the payment from the cart.
+- A negative decision writes a `Failure` transaction. The payment stays on the cart.
+- For an express payment, the connector also removes the placeholder address and the shipping method it added, see [Placeholder address](./CreateExpressPayment.md#placeholder-address).
+- A cart that the shop froze is unfrozen in the same update.
 - If this cleanup fails, the connector only logs it and returns the original error.
 <br />
 
 ## Switching in the shop checkout
 
-If the shopper changes the payment method in the shop checkout, the shop calls this endpoint again for the same cart. A frozen cart can still hold the earlier easyCredit payment. The connector does not reuse that payment. It replaces it. The connector does this after the cart validation succeeds (a rejected request leaves the cart as it is) and before it freezes the cart. It checks every payment of the cart whose `paymentMethodInfo.paymentInterface` is `easycredit` (not case-sensitive). There are two passes.
+If the shopper changes the payment method in the shop checkout, the shop calls this endpoint again for the same cart. The cart can still hold the earlier easyCredit payment. The connector does not reuse that payment. It replaces it. The connector does this after the cart validation succeeds (a rejected request leaves the cart as it is). It checks every payment of the cart whose `paymentMethodInfo.paymentInterface` is `easycredit` (not case-sensitive). There are two passes.
 
 Pass 1 only reads, so a refusal changes nothing:
 
@@ -95,11 +92,11 @@ Pass 2 runs only if at least one attempt is stale.
 - The connector sets the transaction of every stale attempt to `Failure`, but only if it is still `Initial`. An attempt that is already `Failure` counts as done. This occurs, for example, when the cancel webhook ran in between.
 - If an attempt is no longer `Initial`, pass 2 refuses with `400 PaymentInProgress`. The connector does not fail or remove that attempt. An example: the attempt moved to `Pending` or `Success` after pass 1, because the connector sent an authorization request and wrote `Pending`.
 - This check is not airtight. An attempt that the connector discards while an authorize call sends its request gets `Failure`, but easyCredit can still authorize it. For this window and its log messages, see [Authorize Payment](./AuthorizePayment.md#workflow), step 5.
-- If pass 2 refuses with `400 PaymentInProgress`, the stale attempts that the connector handled earlier in the same loop already have a `Failure` transaction. They stay attached to the cart. This step does not unfreeze the cart. A retry ignores `Failure` attempts.
-- If pass 2 does not refuse, one cart update removes all stale payments. The connector unfreezes a frozen cart before this and freezes it again with its previous strategy in the same update.
+- If pass 2 refuses with `400 PaymentInProgress`, the stale attempts that the connector handled earlier in the same loop already have a `Failure` transaction. They stay attached to the cart. A retry ignores `Failure` attempts.
+- If pass 2 does not refuse, one cart update removes all stale payments. For a cart that the shop froze, the connector unfreezes it before this and freezes it again with its previous strategy in the same update.
 - Creating the new payment continues as described in the [workflow](#workflow). This includes the new validation if unfreezing repriced the cart, see [Cart freeze](#cart-freeze).
 
-The connector cannot see other payment methods. If the shopper switches to a payment method that is not easyCredit, the shop must call the cancel webhook for an `Initial` attempt. The webhook fails the payment and unfreezes the cart, see [Cancel Payment](./CancelPayment.md#switching-to-another-payment-method). This endpoint refuses an attempt that is `Pending` with `PaymentInProgress`. Do not cancel it automatically, because easyCredit can still authorize it. Wait until the attempt is decided, see [Timeout handling](./AuthorizePayment.md#timeout-handling), or let the [order recovery job](./CommercetoolsFrontendIntegration.md#order-recovery-job) complete it. If an attempt stays `Pending`, see [Settle a stuck Pending payment](./CancelPayment.md#settle-a-stuck-pending-payment).
+The connector cannot see other payment methods. If the shopper switches to a payment method that is not easyCredit, the shop should call the cancel webhook for an `Initial` attempt. The cart is not frozen, so the checkout works without it, but the call ends the attempt and removes an express placeholder, see [Cancel Payment](./CancelPayment.md#switching-to-another-payment-method). This endpoint refuses an attempt that is `Pending` with `PaymentInProgress`. Do not cancel it automatically, because easyCredit can still authorize it. Wait until the attempt is decided, see [Timeout handling](./AuthorizePayment.md#timeout-handling), or let the [order recovery job](./CommercetoolsFrontendIntegration.md#order-recovery-job) complete it. If an attempt stays `Pending`, see [Settle a stuck Pending payment](./CancelPayment.md#settle-a-stuck-pending-payment).
 <br />
 
 ## Switching on the easyCredit page
@@ -136,7 +133,7 @@ The `Authorization` transaction has custom fields of one shared custom type. Its
 
 The connector writes the interest fields when [Get Payment](./GetPayment.md), [Authorize Payment](./AuthorizePayment.md) or the easyCredit callback reads the easyCredit transaction. It writes them when they differ from the stored values. This also covers a changed term on the easyCredit page without a type switch. A switch to pay by invoice removes them.
 
-The interest fields are for information only. There is no interest line item in the cart, for two reasons. A frozen cart rejects updates that change the price. The cart total must equal the easyCredit `orderValue`, which excludes interest. The `Charge` transaction that [Capture Payment](./CapturePayment.md) adds copies only `easyCreditTechnicalTransactionId`. The interest fields stay on the `Authorization` transaction. It holds the credit terms that the shopper agreed to. To show the interest on the storefront, see [Get Payment](./GetPayment.md#showing-the-interest-on-the-storefront).
+The interest fields are for information only. There is no interest line item in the cart: the cart total must equal the easyCredit `orderValue`, which excludes interest, and the authorization rejects any other total. The `Charge` transaction that [Capture Payment](./CapturePayment.md) adds copies only `easyCreditTechnicalTransactionId`. The interest fields stay on the `Authorization` transaction. It holds the credit terms that the shopper agreed to. To show the interest on the storefront, see [Get Payment](./GetPayment.md#showing-the-interest-on-the-storefront).
 
 **Existing deployments** get the two interest field definitions from the post-deploy script of the 1.1.0 deployment. To check that this step succeeded, see the [upgrade notes](../CHANGELOG.md#details). Until the fields exist, the write of the fields fails. On every installment Get Payment or Authorize Payment call, the connector logs a warning (`Failed to record the interest and total value on the transaction`). From `updatePayment`, it also logs an error (`Error in updatePayment`). Nothing else changes.
 <br />
@@ -254,11 +251,11 @@ If the cart fails validation, the API returns a `400 Bad Request` error. The che
 | `BillPaymentExcludedItems` | `BILL_PAYMENT` was selected, but the cart has a voucher or another excluded item. See [Excluded cart items](./GetPaymentMethod.md#excluded-cart-items). |
 | `BillPaymentCheckFailed` | `503`: `BILL_PAYMENT` was selected, but the connector could not load the excluded product types from commercetools. It could not check the cart items. Check the `view_product_types` scope and the processor logs. |
 | `PaymentInProgress` | An earlier easyCredit payment on the cart is `Pending` or `Success`, or is `Initial` and authorized at easyCredit, or the connector could not check it at easyCredit. The connector creates no new payment. See [Switching in the shop checkout](#switching-in-the-shop-checkout). The message offers to cancel or wait. This does not fit every case. For a `Success` attempt, the payment is already authorized: create the order from it (the cancel webhook refuses it). For an `Initial` attempt that easyCredit reports as `AUTHORIZED`, call [Authorize Payment](./AuthorizePayment.md). For a `Pending` attempt, wait. The [cancel webhook](./CancelPayment.md) refuses it until easyCredit declines it or it expires. If it stays `Pending`, see [Settle a stuck Pending payment](./CancelPayment.md#settle-a-stuck-pending-payment). |
-| `TransactionNotSuccess` | easyCredit answered the new transaction with a negative decision. The message is the `decisionOutcomeText`. The CT transaction is `Failure` and the cart is unfrozen. |
+| `TransactionNotSuccess` | easyCredit answered the new transaction with a negative decision. The message is the `decisionOutcomeText`. The CT transaction is `Failure`. |
 
 **`504` from this call:** another payment API extension in the commercetools project can cause it. An API extension on payments without a `condition` also runs for easyCredit payments. If that extension is slow, commercetools stops the request. Make sure that each payment API extension has a `condition` for its own `paymentInterface`.
 
-The API returns easyCredit errors (for example `5xx`) with the upstream HTTP status. The code is the title that easyCredit sent. The connector unfreezes the cart as described in [Cart freeze](#cart-freeze).
+The API returns easyCredit errors (for example `5xx`) with the upstream HTTP status. The code is the title that easyCredit sent. The connector cleans up the cart as described in [Cart freeze](#cart-freeze).
 
 Example for a webshop with installment limits of 200 € to 10.000 €:
 

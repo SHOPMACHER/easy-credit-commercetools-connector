@@ -36,7 +36,7 @@ Everything that is not listed below works as in [Create Payment](./CreatePayment
 | `customerRelationship` | Required in the body and passed to easyCredit | Derived from commercetools, a value in the body is ignored, see [Customer relationship](#customer-relationship) |
 | Redirect links | Any string, unless `REDIRECT_ALLOWED_HOSTS` is set, see [Redirect links](./CreatePayment.md#redirect-links) | Always checked, see [Redirect links](./CreatePayment.md#redirect-links) |
 | CT payment | No custom type | Payment custom type with `easyCreditExpress: true`, see [Stored express flag](#stored-express-flag) |
-| Cart freeze | See [Cart freeze](./CreatePayment.md#cart-freeze) | Same. A cart without shipping address first gets a placeholder, see [Placeholder address](#placeholder-address), and a cart without shipping method gets the default one, see [Shipping costs](#shipping-costs) |
+| Cart freeze | See [Cart freeze](./CreatePayment.md#cart-freeze) | Same: the cart stays `Active` until the authorization. A cart without shipping address first gets a placeholder, see [Placeholder address](#placeholder-address), and a cart without shipping method gets the default one, see [Shipping costs](#shipping-costs) |
 
 The currency, the payment type availability, the limits and the [excluded cart items](./GetPaymentMethod.md#excluded-cart-items) are checked against the cart exactly as in Create Payment. The `paymentType` sent by the express button is only a selection.
 
@@ -47,11 +47,11 @@ The amount check uses the cart total after the default shipping method is set, s
 
 ## Placeholder address
 
-commercetools cannot freeze a cart without shipping address. A cart without one therefore gets the placeholder `{ "country": "DE" }` in the same update that freezes it. The placeholder keeps the cart total unchanged and is replaced by the address from easyCredit in [Express Return](./ExpressReturn.md).
+commercetools sets a shipping method only on a cart with a shipping address, and freezes only such a cart (checked against commercetools on 2026-11-30: `400 InvalidOperation`, "Shipping address is not set."). A cart without one therefore gets the placeholder `{ "country": "DE" }`, in the same update that sets the shipping method, see [Shipping costs](#shipping-costs). The placeholder is replaced by the address from easyCredit in [Express Return](./ExpressReturn.md).
 
-With the default `SoftFreeze`, addresses, email and the shipping method can still be set on the frozen cart (checked against commercetools on 2026-11-03). Express Return sets the shipping method for the easyCredit address, and the authorization syncs a total that changed after the return, see [Authorize Payment](./AuthorizePayment.md#express-payments).
+The cart stays `Active`, so the placeholder is on an editable cart while the shopper is on the easyCredit page and after a browser Back. Do not show it as the shopper's address: it holds only the country. If the shopper or the shop replaces it, the connector no longer treats it as its placeholder and does not remove it. Express Return sets the shipping method for the easyCredit address, and the authorization freezes the cart and syncs a total that changed after the return, see [Authorize Payment](./AuthorizePayment.md#express-payments).
 
-The CT payment records in `easyCreditExpressPlaceholderAddress` whether the connector added the placeholder, and in `easyCreditExpressShippingMethod` which shipping method it set. When the attempt ends without an order, the connector puts the cart back as it was before the express click: it unfreezes the cart and removes the placeholder and its shipping method in the same update. This happens on cancel and denial, on `DECLINED`, `EXPIRED` and failed checks during the authorization, and when the create request itself fails. A shipping method set on the placeholder is removed too, because commercetools does not unset a shipping address while a shipping method is set. Without an address before the express click, the shopper can only have set it on the placeholder.
+The CT payment records in `easyCreditExpressPlaceholderAddress` whether the connector added the placeholder, and in `easyCreditExpressShippingMethod` which shipping method it set. When the attempt ends without an order, the connector puts the cart back as it was before the express click: it removes the placeholder and its shipping method, and unfreezes the cart if it is frozen, in the same update. This happens on cancel and denial, on `DECLINED`, `EXPIRED` and failed checks during the authorization, and when the create request itself fails. A shipping method set on the placeholder is removed too, because commercetools does not unset a shipping address while a shipping method is set. Without an address before the express click, the shopper can only have set it on the placeholder.
 
 The cart keeps its shipping address if it no longer holds only the country (the express return or the shop replaced the placeholder), or if the shop had set it before the express click.
 <br />
@@ -60,7 +60,7 @@ The cart keeps its shipping address if it no longer holds only the country (the 
 
 easyCredit finances the order value including shipping costs, and it rejects any later increase of a transaction (`PATCH` with a higher `orderValue`, checked in the sandbox on 2026-11-15). The amount sent here must therefore already include the shipping costs, as in TeamBank's Magento plugin (`prepareExpressCheckout`).
 
-A cart without shipping method gets the default method that matches the cart in the same update that freezes it: for the placeholder `{ "country": "DE" }`, or for the shipping address the cart already has. A method the shopper already chose is kept. A cart the shop froze before the express click keeps its freeze: with `SoftFreeze` it gets the method in its own update, and with `HardFreeze`, which rejects `setShippingMethod`, a cart without a method is refused with `400 ShippingMethodMissing` before anything changes. Otherwise the return would always add shipping costs that easyCredit cannot accept. Without a matching method the cart is frozen without one, and [Express Return](./ExpressReturn.md) abandons the attempt if no method matches the easyCredit address either.
+A cart without shipping method gets the default method that matches the cart, in the same update as the placeholder: for the placeholder `{ "country": "DE" }`, or for the shipping address the cart already has. A method the shopper already chose is kept. A cart the shop froze before the express click keeps its freeze: with `SoftFreeze` it gets the method in its own update, and with `HardFreeze`, which rejects `setShippingMethod`, a cart without a method is refused with `400 ShippingMethodMissing` before anything changes. Otherwise the return would always add shipping costs that easyCredit cannot accept. Without a matching method the cart gets none, and [Express Return](./ExpressReturn.md) abandons the attempt if no method matches the easyCredit address either.
 
 Express Return keeps this method if it still matches the easyCredit address. If the total still rises after the return (another method, an address in another shipping zone), easyCredit rejects the update and the attempt ends with `400 AmountIncreaseNotPossible`, see [Express Return](./ExpressReturn.md#shipping-costs-and-amount-sync).
 
@@ -68,10 +68,10 @@ When the attempt ends without an order, the method the connector set is removed,
 
 ### Abandoned attempt
 
-If the shopper leaves the easyCredit page without cancelling, no callback arrives and the cart stays frozen with the placeholder. The next request for the cart ends the attempt once it is over:
+If the shopper leaves the easyCredit page without cancelling, no callback arrives and the placeholder stays on the cart. The cart stays editable. The next request for the cart ends the attempt once it is over:
 
 - A second express click discards it and the placeholder passes to the new attempt, see [Second express click](#second-express-click).
-- The regular [Get Payment Method](./GetPaymentMethod.md) and [Create Payment](./CreatePayment.md) end it before they check the cart: the transaction is set to `Failure`, and one cart update unfreezes the cart, removes the placeholder (and a shipping method set on it) and removes the payment from the cart. They only do this for the cart of the session (`X-Session-Id`). For another `cartId` the cart is checked as it is.
+- The regular [Get Payment Method](./GetPaymentMethod.md) and [Create Payment](./CreatePayment.md) end it before they check the cart: the transaction is set to `Failure`, and one cart update removes the placeholder (and a shipping method set on it) and the payment from the cart, and unfreezes a frozen cart. They only do this for the cart of the session (`X-Session-Id`). For another `cartId` the cart is checked as it is.
 
 Whether the attempt is over depends on its state, read from easyCredit for an `Initial` transaction:
 
@@ -129,7 +129,7 @@ Payments created with [Create Payment](./CreatePayment.md) carry no custom type.
 
 ## Second express click
 
-A second express click for the same cart while the first easyCredit page is still open discards the first attempt, as described in [Switching in the shop checkout](./CreatePayment.md#switching-in-the-shop-checkout). The cart is frozen again in the same update, so a placeholder the first attempt added stays and passes to the new attempt, which removes it if it ends without an order.
+A second express click for the same cart while the first easyCredit page is still open discards the first attempt, as described in [Switching in the shop checkout](./CreatePayment.md#switching-in-the-shop-checkout). A placeholder the first attempt added stays and passes to the new attempt, which removes it if it ends without an order.
 
 If the shopper then cancels in the tab of the first attempt, the cancel webhook finds a `Failure` transaction. It does not change the transaction and redirects to `urlCancellation`. The discarded payment is no longer on the cart, so the cart of the new attempt stays as it is, see [Cancel Payment](./CancelPayment.md#already-failed-attempt).
 <br />
