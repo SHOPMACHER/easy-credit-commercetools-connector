@@ -30,7 +30,7 @@ To use this function, these conditions must be true:
 2. **Check payment type availability, then the cart**: The connector checks the selected payment type, see [Payment type availability](#payment-type-availability). Then the connector validates the addresses and the currency. The connector gets the cart again for this request. It therefore also checks items that you added after the GET payment method call.
 3. **Discard stale attempts and freeze the cart**: The connector discards or refuses earlier easyCredit payments on the cart, see [Switching in the shop checkout](#switching-in-the-shop-checkout). Then it freezes the cart, see [Cart freeze](#cart-freeze).
 4. **Create CT Payment**: Create the payment from the cart and attach it to the cart. `paymentMethodInfo` records the selected type, see [Stored payment method](#stored-payment-method).
-5. **Create EC transaction**: Convert the CT data into EC data (the `paymentType` included). Create the transaction. `paymentSwitchPossible` is `true` only if `BILL_PAYMENT_ENABLED=1`. The connector then supports a switch between installment and pay by invoice, if easyCredit offers one on its page. See [Switching on the easyCredit page](#switching-on-the-easycredit-page).
+5. **Create EC transaction**: Convert the CT data into EC data (the `paymentType` included). Create the transaction. `paymentSwitchPossible` is `true` only if both payment types are on (`BILL_PAYMENT_ENABLED=1` and `INSTALLMENT_PAYMENT_ENABLED` not `0`). The connector then supports a switch between installment and pay by invoice, if easyCredit offers one on its page. See [Switching on the easyCredit page](#switching-on-the-easycredit-page).
 6. **Add CT transaction**: Add an `Authorization` transaction to the CT payment. Its `interactionId` is the easyCredit `transactionId`. The `technicalTransactionId` is in a custom field. The state is `Initial`. If easyCredit answers with a negative decision, the state is `Failure`. The API then returns `400 TransactionNotSuccess` and unfreezes the cart.
 
 ![Create payment flow](./assets/easycredit-create-payment-flow.png)
@@ -104,7 +104,7 @@ The connector cannot see other payment methods. If the shopper switches to a pay
 
 ## Switching on the easyCredit page
 
-With `BILL_PAYMENT_ENABLED=1`, every `POST /transaction` to easyCredit has `paymentSwitchPossible: true`. The connector supports a switch between installment and pay by invoice, if easyCredit offers one on its page.
+When both payment types are on (`BILL_PAYMENT_ENABLED=1` and `INSTALLMENT_PAYMENT_ENABLED` not `0`), every `POST /transaction` to easyCredit has `paymentSwitchPossible: true`. The connector supports a switch between installment and pay by invoice, if easyCredit offers one on its page.
 
 The easyCredit API has the transaction field `paymentSwitchPossible` and the endpoint `switchPaymentMethod`, see the [easyCredit API definition](https://ratenkauf.easycredit.de/api/payment/v3/openapi). The easyCredit sandbox page did not offer a switch on 2026-10-26 (checked: financing terms, data entry, decision pages, plan editor, info FAQ). The page also did not offer a switch on 2026-11-12, although the easyCredit API reported `paymentSwitchPossible` `true` for the invoice transaction. No page of the flow offered a switch, the last page included, and `paymentType` stayed `BILL_PAYMENT`. On 2026-11-25, the sync was tested in the sandbox with `switchPaymentMethod` instead of the page. The test switched a `PREAUTHORIZED` installment transaction to pay by invoice. easyCredit then reset the decision, and the decision was made again on the easyCredit page. The connector wrote `BILL_PAYMENT` to the CT payment and authorized it. With a cart total outside the invoice limits, the connector failed the transaction and unfroze the cart. A switch from pay by invoice to installment and a switch on the page itself are not tested. When your deployment gets its first switch on the page, check that the CT payment shows the final type.
 
@@ -113,7 +113,7 @@ The connector does not learn about a switch from a redirect: `urlSuccess` goes s
 - The shop calls [Get Payment](./GetPayment.md) or [Authorize Payment](./AuthorizePayment.md).
 - The easyCredit callback arrives.
 
-The connector validates the final type again for the cart before the authorization, see [Authorize Payment](./AuthorizePayment.md#sync-the-final-payment-type). A shopper who gets a switch offer can pick pay by invoice after the credit check, even if the cart fails one of its rules. The connector then rejects the authorization. With `BILL_PAYMENT_ENABLED=0`, the flag is `false`. easyCredit then offers no switch, and installment payments behave as in earlier versions.
+The connector validates the final type again for the cart before the authorization, see [Authorize Payment](./AuthorizePayment.md#sync-the-final-payment-type). A shopper who gets a switch offer can pick pay by invoice after the credit check, even if the cart fails one of its rules. The connector then rejects the authorization. With `BILL_PAYMENT_ENABLED=0` or `INSTALLMENT_PAYMENT_ENABLED=0`, the flag is `false`. easyCredit then offers no switch, so a shopper cannot switch to a payment type that is off. With `BILL_PAYMENT_ENABLED=0`, installment payments behave as in earlier versions.
 <br />
 
 ## Redirect links

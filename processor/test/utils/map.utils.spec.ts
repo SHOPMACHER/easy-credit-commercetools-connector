@@ -205,11 +205,13 @@ describe('Payment Mapping', () => {
     });
 
     it.each([
-      [false, '0'],
-      [true, '1'],
+      [false, '0', '1'],
+      [true, '1', '1'],
+      [true, '1', undefined],
+      [false, '1', '0'],
     ])(
-      'sends paymentSwitchPossible %s for both payment types if BILL_PAYMENT_ENABLED is %s',
-      async (expected, flag) => {
+      'sends paymentSwitchPossible %s for both payment types if BILL_PAYMENT_ENABLED is %s and INSTALLMENT_PAYMENT_ENABLED is %s',
+      async (expected, billFlag, installmentFlag) => {
         const mockCart = {
           totalPrice: { centAmount: 10000, fractionDigits: 2, currencyCode: 'EUR' },
           lineItems: [],
@@ -221,7 +223,13 @@ describe('Payment Mapping', () => {
         (getCustomObjectByKey as jest.Mock).mockResolvedValue({ value: 'https://example.com' });
 
         const original = process.env.BILL_PAYMENT_ENABLED;
-        process.env.BILL_PAYMENT_ENABLED = flag;
+        const originalInstallment = process.env.INSTALLMENT_PAYMENT_ENABLED;
+        process.env.BILL_PAYMENT_ENABLED = billFlag;
+        if (installmentFlag === undefined) {
+          delete process.env.INSTALLMENT_PAYMENT_ENABLED;
+        } else {
+          process.env.INSTALLMENT_PAYMENT_ENABLED = installmentFlag;
+        }
         try {
           for (const paymentType of [
             ECTransactionPaymentType.ECTransactionInstallmentPayment,
@@ -239,6 +247,11 @@ describe('Payment Mapping', () => {
           }
         } finally {
           process.env.BILL_PAYMENT_ENABLED = original;
+          if (originalInstallment === undefined) {
+            delete process.env.INSTALLMENT_PAYMENT_ENABLED;
+          } else {
+            process.env.INSTALLMENT_PAYMENT_ENABLED = originalInstallment;
+          }
         }
       },
     );

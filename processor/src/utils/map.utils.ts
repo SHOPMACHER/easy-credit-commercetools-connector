@@ -34,7 +34,7 @@ import { convertCentsToEur, eurToCents } from './app.utils';
 import { Address, BaseAddress, Money } from '@commercetools/platform-sdk/dist/declarations/src/generated/models/common';
 import { getCustomObjectByKey } from '../commercetools/customObject.commercetools';
 import { PaymentUpdateAction, TransactionDraft } from '@commercetools/platform-sdk';
-import { readConfiguration } from './config.utils';
+import { getPaymentTypeConfig, readConfiguration } from './config.utils';
 import { toPaymentMethod } from './payment.utils';
 import { signRedirectUrl } from './redirect.utils';
 
@@ -127,6 +127,7 @@ export const mapCTCartToECPayment = async (
     : connectorUrl?.value;
 
   const shippingAddress = getShippingAddress(cart);
+  const { easyCredit } = readConfiguration();
 
   return {
     orderDetails: {
@@ -173,8 +174,10 @@ export const mapCTCartToECPayment = async (
       urlAuthorizationCallback: `${connectorUrlWithoutSplash}/webhook/${payment.id}/authorize`,
     },
     paymentType,
-    // Offering the switch to bill payment on the easyCredit page needs bill payment to be enabled here.
-    paymentSwitchPossible: readConfiguration().easyCredit.billPaymentEnabled === '1',
+    // The easyCredit page offers the switch both ways, so both payment types must be enabled here.
+    paymentSwitchPossible: Object.values(ECTransactionPaymentType).every(
+      (type) => getPaymentTypeConfig(easyCredit, type).enabled,
+    ),
   };
 };
 
