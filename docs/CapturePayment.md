@@ -129,7 +129,8 @@ If the capture succeeds, the API returns a `204 No content` response.
 | --- | --- | --- | --- |
 | `400` | `InvalidJsonInput` | The body is not valid, for example a `trackingNumber` longer than 50 characters. | none added |
 | `400` | `TransactionIsNotAuthorized` | The EC transaction is not `AUTHORIZED`. | none added |
-| `401` | `invalid_token` | The access token is missing or not valid, or has none of the scopes `manage_payments`, `manage_checkout_payment_intents` and `manage_project` (`fields.validAuthorities` then lists them). | none added |
+| `401` | `invalid_token` | The access token is missing or not valid. | none added |
+| `403` | `insufficient_scope` | The access token is valid, but has none of the scopes `manage_payments`, `manage_checkout_payment_intents` and `manage_project`. `fields.validAuthorities` lists them. | none added |
 | `404` | `404`, with `ResourceNotFound` in `fields` | No payment exists for `payment_id`. | none added |
 | `400` | `CaptureBookingFailed` | EC failed the capture booking, so the connector sends no more captures (workflow step 2). `fields.reason` holds the EC reason in English, if EC sent one. Every later capture request returns this error. See [After a failed capture](#after-a-failed-capture). | `Failure` for a `Pending` `Charge`, none added otherwise |
 | `409` | `409`, with `ConcurrentModification` in `fields` | Another request changed the payment while the connector added the `Charge`. The connector sent nothing to EC. You can request the capture again. | none added |

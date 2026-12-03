@@ -8,6 +8,10 @@ This file lists the notable changes to the easyCredit commercetools connector (p
 
 - **Widget visibility per page.** The new setting `WIDGET_VISIBILITY` (`PDP_AND_CART`, `PDP` or `CART`) decides if the widget shows on the product page, in the cart or on both. `WIDGET_ENABLED` stays the main switch. Existing installations need no change: the default `PDP_AND_CART` keeps the current behaviour. The widget accepts an optional `placement` (`PDP` or `CART`). Without it, the widget guesses from the page path: `/cart` and `/checkout`, also after a locale such as `/de/cart`, are cart, every other path is PDP. Shops with other cart routes must pass `placement`. See [Placement](docs/WebComponents.md#placement).
 
+### Changed
+
+- **Breaking: a missing scope on capture and refund returns `403`.** A valid token without `manage_payments`, `manage_checkout_payment_intents` or `manage_project` now gets `403 insufficient_scope` instead of `401 invalid_token`. `fields.validAuthorities` still lists the accepted scopes. A missing, not valid or expired token still gets `401 invalid_token`. If your back office or BFF handles the `401` of capture or refund, also handle the `403`. See [Refund Payment](docs/RefundPayment.md) and [Capture Payment](docs/CapturePayment.md).
+
 ## [1.1.0] - 2026-11-16
 
 This release adds pay by invoice next to installment. It also improves payment creation, authorization, capture and refunds.

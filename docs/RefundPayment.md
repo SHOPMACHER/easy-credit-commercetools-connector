@@ -79,7 +79,8 @@ An order can have more than one easyCredit payment. Refund the payment with a `S
 | Status | `code` | When | Refund transaction |
 | --- | --- | --- | --- |
 | `400` | `InvalidRefundAmount` | The amount is not greater than 0, has more than two decimal places, or is more than the payment `amountPlanned` minus the refunds that did not fail. If the amount fits without the open refunds, `fields.openRefunds` lists them, see [Process](#process). | none added |
-| `401` | `invalid_token` | The access token is missing or not valid, or has none of the scopes `manage_payments`, `manage_checkout_payment_intents` and `manage_project` (`fields.validAuthorities` then lists them). | none added |
+| `401` | `invalid_token` | The access token is missing or not valid. | none added |
+| `403` | `insufficient_scope` | The access token is valid, but has none of the scopes `manage_payments`, `manage_checkout_payment_intents` and `manage_project`. `fields.validAuthorities` lists them. | none added |
 | `404` | `404`, with `ResourceNotFound` in `fields` | No payment exists for `paymentId`. | none added |
 | `409` | `409`, with `ConcurrentModification` in `fields` | Another request changed the payment while the connector added the refund transaction. The connector sent nothing to easyCredit, so you can send the refund again. | none added |
 | commercetools status | commercetools error | The connector could not save the `Failure` state of a refund that easyCredit rejected. Nothing was booked, so you can send the refund again. | `Initial` |

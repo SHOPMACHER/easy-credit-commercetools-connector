@@ -36,6 +36,13 @@ export const errorHandler = (error: Error, req: FastifyRequest, reply: FastifyRe
 };
 
 const handleAuthError = (error: ErrorAuthErrorResponse, reply: FastifyReply) => {
+  // The SDK scope check throws the same 401 invalid_token as a bad token. Only the scope check sets
+  // validAuthorities, so a valid token without the scope gets 403 insufficient_scope (RFC 6750, section 3.1).
+  if ((error.fields as { validAuthorities?: string[] } | undefined)?.validAuthorities) {
+    error.code = 'insufficient_scope';
+    error.httpErrorStatus = 403;
+  }
+
   const transformedErrors: TErrorObject[] = transformErrorxToHTTPModel([error]);
 
   const response: TAuthErrorResponse = {
