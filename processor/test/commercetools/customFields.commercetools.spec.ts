@@ -5,6 +5,8 @@ import {
 } from '../../src/commercetools/customFields.commercetools';
 import { createApiRoot } from '../../src/client/create.client';
 import {
+  EASYCREDIT_AUTHORIZATION_SENT_FIELD,
+  EASYCREDIT_CART_FROZEN_FIELD,
   EASYCREDIT_EXPRESS_FIELD,
   EASYCREDIT_EXPRESS_PLACEHOLDER_FIELD,
   EASYCREDIT_EXPRESS_SHIPPING_METHOD_FIELD,
@@ -41,6 +43,20 @@ const totalValueDefinition = {
   type: { name: 'Number' },
 };
 
+const cartFrozenDefinition = {
+  name: EASYCREDIT_CART_FROZEN_FIELD,
+  label: { en: 'EasyCredit Cart Frozen By Connector', de: 'EasyCredit Warenkorb vom Connector eingefroren' },
+  required: false,
+  type: { name: 'Boolean' },
+};
+
+const authorizationSentDefinition = {
+  name: EASYCREDIT_AUTHORIZATION_SENT_FIELD,
+  label: { en: 'EasyCredit Authorization Sent', de: 'EasyCredit Autorisierung gesendet' },
+  required: false,
+  type: { name: 'Boolean' },
+};
+
 describe('createOrUpdateTransactionCustomType', () => {
   const mockTypesGet = jest.fn();
   const mockTypesPost = jest.fn();
@@ -73,6 +89,8 @@ describe('createOrUpdateTransactionCustomType', () => {
                 { name: EASYCREDIT_TECHNICAL_TRANSACTION_ID_FIELD },
                 { name: EASYCREDIT_INTEREST_FIELD },
                 { name: EASYCREDIT_TOTAL_VALUE_FIELD },
+                { name: EASYCREDIT_CART_FROZEN_FIELD },
+                { name: EASYCREDIT_AUTHORIZATION_SENT_FIELD },
               ],
             },
           ],
@@ -119,6 +137,8 @@ describe('createOrUpdateTransactionCustomType', () => {
           { action: 'addFieldDefinition', fieldDefinition: technicalIdDefinition },
           { action: 'addFieldDefinition', fieldDefinition: interestDefinition },
           { action: 'addFieldDefinition', fieldDefinition: totalValueDefinition },
+          { action: 'addFieldDefinition', fieldDefinition: cartFrozenDefinition },
+          { action: 'addFieldDefinition', fieldDefinition: authorizationSentDefinition },
         ],
       },
     });
@@ -153,6 +173,8 @@ describe('createOrUpdateTransactionCustomType', () => {
         actions: [
           { action: 'addFieldDefinition', fieldDefinition: interestDefinition },
           { action: 'addFieldDefinition', fieldDefinition: totalValueDefinition },
+          { action: 'addFieldDefinition', fieldDefinition: cartFrozenDefinition },
+          { action: 'addFieldDefinition', fieldDefinition: authorizationSentDefinition },
         ],
       },
     });
@@ -186,7 +208,11 @@ describe('createOrUpdateTransactionCustomType', () => {
     expect(mockWithKeyPost).toHaveBeenCalledWith({
       body: {
         version: 6,
-        actions: [{ action: 'addFieldDefinition', fieldDefinition: totalValueDefinition }],
+        actions: [
+          { action: 'addFieldDefinition', fieldDefinition: totalValueDefinition },
+          { action: 'addFieldDefinition', fieldDefinition: cartFrozenDefinition },
+          { action: 'addFieldDefinition', fieldDefinition: authorizationSentDefinition },
+        ],
       },
     });
   });
@@ -236,7 +262,13 @@ describe('createOrUpdateTransactionCustomType', () => {
           de: 'Custom type for transaction resources',
         },
         resourceTypeIds: ['transaction'],
-        fieldDefinitions: [technicalIdDefinition, interestDefinition, totalValueDefinition],
+        fieldDefinitions: [
+          technicalIdDefinition,
+          interestDefinition,
+          totalValueDefinition,
+          cartFrozenDefinition,
+          authorizationSentDefinition,
+        ],
       },
     });
   });

@@ -487,7 +487,11 @@ describe('Payment handlers', () => {
       );
 
       expect(result).toEqual(mockECPayment);
-      expect(updateCart).not.toHaveBeenCalledWith(expect.anything(), [{ action: 'freezeCart' }]);
+      expect(
+        (updateCart as jest.Mock).mock.calls
+          .flatMap((c) => c[1] as { action: string }[])
+          .some(({ action }) => action === 'freezeCart'),
+      ).toBe(false);
       expect(createPayment).toHaveBeenCalled();
     });
 

@@ -56,7 +56,7 @@ const BILL = 'BILL_PAYMENT';
 // Installment payments keep the method of earlier releases.
 const INSTALLMENT_METHOD = 'easycredit';
 
-const buildPayment = (method: string, txState = 'Initial', storedFields: Record<string, number> = {}) => ({
+const buildPayment = (method: string, txState = 'Initial', storedFields: Record<string, number | boolean> = {}) => ({
   id: PAYMENT_ID,
   version: 3,
   paymentMethodInfo: { paymentInterface: 'easycredit', method },
@@ -1089,6 +1089,25 @@ describe('handleCreatePayment discarding stale attempts', () => {
       expect(updateCart).toHaveBeenNthCalledWith(2, cart, addPaymentActions);
     },
   );
+
+  it('does not refreeze a cart the discarded attempt froze', async () => {
+    const cart = staleCart([OLD], { freezeStrategy: 'SoftFreeze' });
+    mock(getCartById).mockResolvedValue(cart);
+    givenPayments({
+      ...buildPayment(INSTALLMENT_METHOD, 'Initial', { easyCreditCartFrozen: true }),
+      id: OLD,
+      paymentMethodInfo: { paymentInterface: 'easycredit', method: INSTALLMENT_METHOD },
+    });
+
+    await create(BILL);
+
+    expect(updateCart).toHaveBeenNthCalledWith(1, cart, [{ action: 'unfreezeCart' }, ...removeActions(OLD)]);
+    expect(
+      mock(updateCart)
+        .mock.calls.flatMap((c) => c[1] as { action: string }[])
+        .some(({ action }) => action === 'freezeCart'),
+    ).toBe(false);
+  });
 
   it('discards every stale attempt in one cart update', async () => {
     const cart = staleCart([OLD, 'old-2']);

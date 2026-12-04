@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import fastify from 'fastify';
-import { Cart, Errorx, MultiErrorx } from '@commercetools/connect-payments-sdk';
+import { Cart, Errorx, MultiErrorx, Payment } from '@commercetools/connect-payments-sdk';
 import {
   handleAuthorizeECPayment,
   handleCancelPayment,
@@ -324,7 +324,23 @@ describe('express payment lifecycle', () => {
     });
 
     it('should unfreeze the cart it froze when the express return has not run yet', async () => {
-      givenPayment(buildPayment());
+      let payment = buildPayment();
+      jest.mocked(getPaymentById).mockImplementation(async () => payment as unknown as Payment);
+      // Keeps the freeze mark, which tells the connector that the freeze is its own.
+      jest.mocked(updatePayment).mockImplementation(async (_p, actions) => {
+        for (const action of actions as { action: string; name?: string; value?: boolean }[]) {
+          if (action.action === 'setTransactionCustomField') {
+            const [tx] = payment.transactions;
+            payment = {
+              ...payment,
+              transactions: [
+                { ...tx, custom: { fields: { ...tx.custom.fields, [action.name as string]: action.value } } },
+              ],
+            };
+          }
+        }
+        return payment as unknown as Payment;
+      });
       let current = buildCart({ cartState: 'Active' });
       jest.mocked(getCartByPaymentId).mockImplementation(async () => current);
       jest.mocked(findCartByPaymentId).mockImplementation(async () => current);

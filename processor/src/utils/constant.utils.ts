@@ -44,6 +44,12 @@ export const EASYCREDIT_INTEREST_FIELD = 'easyCreditInterest';
 
 export const EASYCREDIT_TOTAL_VALUE_FIELD = 'easyCreditTotalValue';
 
+// Set when the connector froze the cart for this attempt, so only that freeze is released again.
+export const EASYCREDIT_CART_FROZEN_FIELD = 'easyCreditCartFrozen';
+
+// Set right before the authorization request, so no concurrent call unfreezes the cart while it may be out.
+export const EASYCREDIT_AUTHORIZATION_SENT_FIELD = 'easyCreditAuthorizationSent';
+
 export function getTransactionCustomTypeKey(): string {
   return process.env.TRANSACTION_CUSTOM_TYPE_KEY ?? EASYCREDIT_TRANSACTION_CUSTOM_TYPE_DEFAULT_KEY;
 }

@@ -33,9 +33,6 @@ To use this function, these conditions must be true:
 5. **Create EC transaction**: Convert the CT data into EC data (the `paymentType` included). Create the transaction. `paymentSwitchPossible` is `true` only if `BILL_PAYMENT_ENABLED=1`. The connector then supports a switch between installment and pay by invoice, if easyCredit offers one on its page. See [Switching on the easyCredit page](#switching-on-the-easycredit-page).
 6. **Add CT transaction**: Add an `Authorization` transaction to the CT payment. Its `interactionId` is the easyCredit `transactionId`. The `technicalTransactionId` is in a custom field. The state is `Initial`. If easyCredit answers with a negative decision, the state is `Failure`. The API then returns `400 TransactionNotSuccess`.
 
-![Create payment flow](./assets/easycredit-create-payment-flow.png)
-<br />
-
 ## Stored payment method
 
 The `paymentType` is only a selector. The connector validates it on the server and stores it on the CT payment:
@@ -54,6 +51,8 @@ The connector treats every `method` other than `BILL_PAYMENT` as `INSTALLMENT_PA
 **No freeze at creation.** The connector does not freeze the cart when it creates the payment. The shopper can still change the cart, also after leaving the easyCredit page with the browser Back button. A cart that the shop froze before keeps its freeze and its strategy.
 
 **Freeze at authorization.** [Authorize Payment](./AuthorizePayment.md#workflow) freezes the cart with the default strategy (`SoftFreeze`) before it checks it. It then checks that the cart total, the CT transaction amount and the easyCredit order value are identical, and validates the cart again for the final payment type. If the cart changed after the payment started, the connector rejects the payment, for example with `400 AmountMismatch`, sets the transaction to `Failure` and unfreezes the cart. The shopper then starts the easyCredit payment again.
+
+**Freeze of an earlier attempt.** If the authorization request of an attempt failed, its cart stays frozen, because easyCredit may have received the request. A later Create Payment for the cart asks easyCredit first. If easyCredit did not authorize the earlier attempt, the connector discards it and unfreezes the cart, because the connector froze it (`easyCreditCartFrozen`, see [Transaction custom fields](#transaction-custom-fields)). A cart the shop froze is frozen again with its strategy.
 
 **Checks after a cart change.** If the stale-attempt cleanup, the express defaults or attaching the payment change the cart, and the total, the currency or the line items differ, the connector validates the cart again. Unfreezing a cart the shop froze can reprice it, and a shipping method adds costs. commercetools recalculates an `Active` cart with every update, so a price or discount that changed since the last cart update applies when the connector attaches the payment. The connector validates:
 
@@ -130,6 +129,8 @@ The `Authorization` transaction has custom fields of one shared custom type. Its
 | `easyCreditTechnicalTransactionId` | String | easyCredit `technicalTransactionId`. The connector sets it when it creates the transaction. |
 | `easyCreditInterest` | Number | `decision.interest` from easyCredit, in EUR. Only for installment payments. |
 | `easyCreditTotalValue` | Number | `decision.totalValue` from easyCredit, in EUR. Only for installment payments. |
+| `easyCreditCartFrozen` | Boolean | `true` when [Authorize Payment](./AuthorizePayment.md#workflow) froze the cart for this attempt. A new attempt on the cart then releases that freeze, while a freeze of the shop stays. `false` while the connector unfreezes the cart; removed once the cart is unfrozen. |
+| `easyCreditAuthorizationSent` | Boolean | `true` once Authorize Payment is about to send the authorization request. A parallel authorize call for the same payment then keeps the cart frozen. |
 
 The connector writes the interest fields when [Get Payment](./GetPayment.md), [Authorize Payment](./AuthorizePayment.md) or the easyCredit callback reads the easyCredit transaction. It writes them when they differ from the stored values. This also covers a changed term on the easyCredit page without a type switch. A switch to pay by invoice removes them.
 

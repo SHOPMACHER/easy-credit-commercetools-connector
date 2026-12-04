@@ -94,7 +94,10 @@ const ec = (status: string, orderValue = 100) => ({
   transaction: { financingTerm: 12, paymentType: ctMethod, orderDetails: { orderValue, orderId: PAYMENT_ID } },
 });
 
-const writes = () => mock(updatePayment).mock.calls.map((c) => c[1][0].state);
+const writes = () =>
+  mock(updatePayment)
+    .mock.calls.filter((c) => c[1][0].action === 'changeTransactionState')
+    .map((c) => c[1][0].state);
 
 const divergenceLogs = () =>
   mock(log.error).mock.calls.filter(
@@ -129,7 +132,9 @@ beforeEach(() => {
   mock(updatePayment)
     .mockReset()
     .mockImplementation(async (_p, actions) => {
-      ctState = actions[0].state;
+      if (actions[0].action === 'changeTransactionState') {
+        ctState = actions[0].state;
+      }
       ctVersion += 1;
       return buildPayment();
     });

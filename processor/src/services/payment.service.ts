@@ -67,6 +67,7 @@ import {
 } from '../utils/payment.utils';
 import { initEasyCreditClient } from '../client/easycredit.client';
 import { ECOutcomeUnknownError } from '../client/easycredit.errors';
+import { matchesECCartItems } from '../utils/cartItems.utils';
 import {
   ExpressOptions,
   getShippingAddress,
@@ -84,10 +85,12 @@ import { getMatchingShippingMethods } from '../commercetools/shippingMethod.comm
 import { convertCentsToEur, eurToCents } from '../utils/app.utils';
 import {
   EASYCREDIT_AUTHORIZATION_POLL_INTERVAL_MS,
+  EASYCREDIT_AUTHORIZATION_SENT_FIELD,
   EASYCREDIT_AUTHORIZATION_TIMEOUT_MS,
   EASYCREDIT_BOOKING_STATUS_DONE,
   EASYCREDIT_BOOKING_STATUS_FAILED,
   EASYCREDIT_CALLBACK_LOOKUP_TIMEOUT_MS,
+  EASYCREDIT_CART_FROZEN_FIELD,
   EASYCREDIT_EXPRESS_PLACEHOLDER_FIELD,
   EASYCREDIT_EXPRESS_SHIPPING_METHOD_FIELD,
   EASYCREDIT_INTEREST_FIELD,
@@ -339,6 +342,24 @@ const isPlaceholderAddress = (address: Cart['shippingAddress']): boolean =>
   !!address &&
   address.country === EXPRESS_PLACEHOLDER_COUNTRY &&
   Object.entries(address).every(([field, value]) => field === 'country' || value === undefined || value === '');
+
+const ownsCartFreeze = (payment: Payment): boolean =>
+  getTransaction(payment)?.custom?.fields?.[EASYCREDIT_CART_FROZEN_FIELD] === true;
+
+// Written with the payment version, so a concurrent write to the same attempt fails with 409.
+// false while a release is running; removed (undefined) once the cart is unfrozen.
+const setCartFrozenFlag = (payment: Payment, value: boolean | undefined): Promise<Payment> =>
+  updatePayment(payment, [
+    {
+      action: 'setTransactionCustomField',
+      transactionId: (getTransaction(payment) as Transaction).id,
+      name: EASYCREDIT_CART_FROZEN_FIELD,
+      value,
+    },
+  ]);
+
+const isAuthorizationSent = (payment: Payment): boolean =>
+  getTransaction(payment)?.custom?.fields?.[EASYCREDIT_AUTHORIZATION_SENT_FIELD] === true;
 
 // Puts the cart back to its state before the attempt: unfrozen, without the placeholder and without the shipping method
 // the connector added, unless the shopper chose another one since.
@@ -1200,10 +1221,11 @@ const isStaleAttempt = async (payment: Payment): Promise<boolean> => {
 // The shopper switched the payment type in the shop checkout while the cart still holds an earlier attempt.
 // Pass 1 only reads, so a refusal mutates nothing; pass 2 fails the stale transactions and replaces them in one cart update.
 // A placeholder added for a discarded express attempt stays and passes to the new attempt. A cart the shop froze is
-// refrozen with its strategy.
+// refrozen with its strategy, a cart a discarded attempt froze stays Active.
 const discardStaleAttempts = async (cart: Cart): Promise<{ cart: Cart; inherited: ConnectorCartChanges }> => {
   const discarded: string[] = [];
   const discardedChanges: ConnectorCartChanges[] = [];
+  let ownedFreeze = false;
 
   for (const { id } of cart.paymentInfo?.payments ?? []) {
     const payment = await getPaymentById(id);
@@ -1212,6 +1234,7 @@ const discardStaleAttempts = async (cart: Cart): Promise<{ cart: Cart; inherited
       if (await isStaleAttempt(payment)) {
         discarded.push(id);
         discardedChanges.push(getConnectorCartChanges(payment));
+        ownedFreeze ||= ownsCartFreeze(payment);
       }
     }
   }
@@ -1230,11 +1253,13 @@ const discardStaleAttempts = async (cart: Cart): Promise<{ cart: Cart; inherited
   }
 
   const isFrozen = cart.cartState === CTCartState.Frozen;
+  // A freeze of a discarded attempt is released; only a freeze of the shop is restored.
+  const refreeze = isFrozen && !ownedFreeze;
 
   const updated = await updateCart(cart, [
     ...(isFrozen ? [{ action: 'unfreezeCart' as const }] : []),
     ...discarded.map((id) => ({ action: 'removePayment' as const, payment: { typeId: 'payment' as const, id } })),
-    ...(isFrozen ? [{ action: 'freezeCart' as const, strategy: cart.freezeStrategy }] : []),
+    ...(refreeze ? [{ action: 'freezeCart' as const, strategy: cart.freezeStrategy }] : []),
   ]);
 
   // The new attempt takes over what is still on the cart, so its own cleanup removes it.
@@ -1281,8 +1306,9 @@ const failWithAmountMismatch = async (
   });
 };
 
-// Before the authorization request: the cart must still be frozen and cart, transaction and easyCredit amounts must
-// agree. Returns the cart it read. With expectedFrom, only a transaction that is still in that state is failed.
+// Before the authorization request: the cart must still be frozen, cart, transaction and easyCredit amounts must agree
+// and the line items must be the ones easyCredit holds. Returns the cart it read. With expectedFrom, only a transaction
+// that is still in that state is failed.
 const assertAmountMatches = async (
   paymentId: string,
   ecPayment: ECGetPaymentResponse,
@@ -1297,15 +1323,18 @@ const assertAmountMatches = async (
     throw notPreauthorizedError();
   }
 
+  const itemsMatch = matchesECCartItems(cart, ecPayment.transaction?.orderDetails?.shoppingCartInformation);
+
   if (
     cart.cartState !== CTCartState.Frozen ||
     ecCents === undefined ||
     cart.totalPrice.centAmount !== transaction.amount.centAmount ||
-    cart.totalPrice.centAmount !== ecCents
+    cart.totalPrice.centAmount !== ecCents ||
+    !itemsMatch
   ) {
     await failWithAmountMismatch(
       paymentId,
-      `cart ${cart.cartState} ${cart.totalPrice.centAmount}, transaction ${transaction.amount.centAmount}, easyCredit ${ecCents}`,
+      `cart ${cart.cartState} ${cart.totalPrice.centAmount}, transaction ${transaction.amount.centAmount}, easyCredit ${ecCents}${itemsMatch ? '' : ', items differ'}`,
       expectedFrom,
     );
   }
@@ -1356,14 +1385,22 @@ const assertCartRulesHold = async (
   }
 };
 
-// Keeps the cart as checked while the authorization request is out. Returns whether this call froze it.
+// Keeps the cart as checked while the authorization request is out. Returns whether the connector owns the freeze.
 // commercetools refuses to freeze a cart without shipping address, and such a cart fails the cart rules.
 const freezeForAuthorization = async (paymentId: string, paymentType: ECTransactionPaymentType): Promise<boolean> => {
   const cart = await getCartByPaymentId(paymentId);
+  const payment = await getPaymentById(paymentId);
 
   if (cart.cartState === CTCartState.Frozen) {
-    return false;
+    // A concurrent call is releasing its freeze: this freeze is not the shop's, and the cart is about to be Active.
+    if (getTransaction(payment)?.custom?.fields?.[EASYCREDIT_CART_FROZEN_FIELD] === false) {
+      throw authorizationTimeoutError();
+    }
+    return ownsCartFreeze(payment);
   }
+
+  // Marked first: a freeze without the mark would later count as the shop's.
+  await setCartFrozenFlag(payment, true);
 
   try {
     await updateCart(cart, [{ action: 'freezeCart' }]);
@@ -1377,37 +1414,111 @@ const freezeForAuthorization = async (paymentId: string, paymentType: ECTransact
   return true;
 };
 
+const anotherAttemptHoldsFreeze = async (cart: Cart, paymentId: string): Promise<boolean> => {
+  for (const { id } of cart.paymentInfo?.payments ?? []) {
+    if (id !== paymentId) {
+      const other = await getPaymentById(id);
+      const state = getTransaction(other)?.state;
+
+      if (
+        isEasyCreditPayment(other) &&
+        (state === CTTransactionState.Pending || state === CTTransactionState.Success)
+      ) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+};
+
+// Clearing the mark first loses against a concurrent markAuthorizationSent, which then sends no request.
+const releaseOwnedFreeze = async (payment: Payment, cart: Cart): Promise<void> => {
+  let released: Payment;
+  try {
+    released = await setCartFrozenFlag(payment, false);
+  } catch (error: unknown) {
+    if ((error as Partial<Errorx>)?.httpErrorStatus === 409) {
+      log.warn('A concurrent call changed the attempt, keeping the cart frozen', { paymentId: payment.id });
+      return;
+    }
+    throw error;
+  }
+
+  try {
+    await updateCart(cart, [{ action: 'unfreezeCart' }]);
+  } catch (error: unknown) {
+    // Without the mark, the next attempt would keep this freeze as the shop's.
+    await setCartFrozenFlag(released, true).catch((restoreError: unknown) =>
+      log.warn('Could not restore the freeze mark', { paymentId: payment.id, error: restoreError }),
+    );
+    throw error;
+  }
+
+  // A 409 means a concurrent call froze the cart again and holds the mark.
+  await setCartFrozenFlag(released, undefined).catch((error: unknown) =>
+    log.warn('Could not remove the freeze mark', { paymentId: payment.id, error }),
+  );
+};
+
 // A retryable failure before the request keeps the attempt open, so the shopper can edit the cart again. A Pending or
 // authorized attempt on the same cart keeps the freeze for its order.
 const unfreezeCartOfOpenAttempt = async (paymentId: string): Promise<void> => {
   try {
-    if (getTransaction(await getPaymentById(paymentId))?.state !== CTTransactionState.Initial) {
+    const payment = await getPaymentById(paymentId);
+    const state = getTransaction(payment)?.state;
+
+    // A cancel that ran before the freeze found the cart Active, so the attempt's freeze is released here.
+    if (state === CTTransactionState.Failure && ownsCartFreeze(payment)) {
+      await releaseCartOfEndedAttempt(payment);
+      return;
+    }
+
+    if (state !== CTTransactionState.Initial || !ownsCartFreeze(payment) || isAuthorizationSent(payment)) {
       return;
     }
 
     const cart = await findCartByPaymentId(paymentId);
 
-    if (cart?.cartState !== CTCartState.Frozen) {
-      return;
+    if (cart?.cartState === CTCartState.Frozen && !(await anotherAttemptHoldsFreeze(cart, paymentId))) {
+      await releaseOwnedFreeze(payment, cart);
     }
-
-    for (const { id } of cart.paymentInfo?.payments ?? []) {
-      if (id !== paymentId) {
-        const other = await getPaymentById(id);
-        const state = getTransaction(other)?.state;
-
-        if (
-          isEasyCreditPayment(other) &&
-          (state === CTTransactionState.Pending || state === CTTransactionState.Success)
-        ) {
-          return;
-        }
-      }
-    }
-
-    await updateCart(cart, [{ action: 'unfreezeCart' }]);
   } catch (error: unknown) {
     log.warn('Could not unfreeze the cart of the open attempt', { paymentId, error });
+  }
+};
+
+// Claims the attempt right before the request. A release that cleared the mark first wins, and no request is sent.
+const markAuthorizationSent = async (paymentId: string, owned: boolean): Promise<void> => {
+  for (let attempt = 0; ; attempt++) {
+    const payment = await getPaymentById(paymentId);
+
+    if (isAuthorizationSent(payment)) {
+      return;
+    }
+    // A cancel or discard failed the attempt after the checks; the version lock turns a later one into a 409.
+    if (getTransaction(payment)?.state !== CTTransactionState.Initial) {
+      throw notPreauthorizedError();
+    }
+    if (owned && !ownsCartFreeze(payment)) {
+      throw authorizationTimeoutError();
+    }
+
+    try {
+      await updatePayment(payment, [
+        {
+          action: 'setTransactionCustomField',
+          transactionId: (getTransaction(payment) as Transaction).id,
+          name: EASYCREDIT_AUTHORIZATION_SENT_FIELD,
+          value: true,
+        },
+      ]);
+      return;
+    } catch (error: unknown) {
+      if (attempt > 0 || (error as Partial<Errorx>)?.httpErrorStatus !== 409) {
+        throw error;
+      }
+    }
   }
 };
 
@@ -1755,10 +1866,11 @@ const patchExpressAmount = async (
   const transaction = getTransaction(payment) as Transaction;
   const technicalTransactionId = transaction.custom?.fields.easyCreditTechnicalTransactionId as string;
   const isIncrease = cart.totalPrice.centAmount > (getEcCents(ecPayment) ?? 0);
+  const update = mapCTCartToECUpdate(cart);
   let summary: ECTransactionSummary;
 
   try {
-    summary = await initEasyCreditClient().updatePayment(technicalTransactionId, mapCTCartToECUpdate(cart), signal);
+    summary = await initEasyCreditClient().updatePayment(technicalTransactionId, update, signal);
   } catch (error: unknown) {
     const status = (error as Partial<Errorx>)?.httpErrorStatus;
     if (error instanceof ECOutcomeUnknownError || TRANSIENT_UPDATE_STATUSES.includes(status as number)) {
@@ -1778,7 +1890,15 @@ const patchExpressAmount = async (
     return abandonExpress(payment.id, decisionNotPositiveError());
   }
 
-  return withSummary(ecPayment, summary, paymentType);
+  // easyCredit now holds the sent items, which the pre-request check compares with the cart.
+  const patched = withSummary(ecPayment, summary, paymentType);
+  return {
+    ...patched,
+    transaction: {
+      ...patched.transaction,
+      orderDetails: { ...patched.transaction.orderDetails, shoppingCartInformation: update.shoppingCartInformation },
+    },
+  };
 };
 
 // Shipping costs and cart changes move the total after the decision. easyCredit finances the cart total (the cart
@@ -2022,7 +2142,7 @@ const requestAuthorization = async (
   deadline: number,
   express: boolean,
 ): Promise<void> => {
-  const froze = await freezeForAuthorization(paymentId, paymentType);
+  const owned = await freezeForAuthorization(paymentId, paymentType);
   let remaining: number;
 
   try {
@@ -2035,14 +2155,15 @@ const requestAuthorization = async (
       await assertExpressAddressOnCart(paymentId, cart, getExpressAddress(checked));
     }
     await assertCartRulesHold(paymentId, cart, paymentType);
-    remaining = deadline - Date.now();
-    if (remaining <= 0) {
+    if (deadline - Date.now() <= 0) {
       throw authorizationTimeoutError();
     }
+    await markAuthorizationSent(paymentId, owned);
+    remaining = Math.max(deadline - Date.now(), 1);
   } catch (error: unknown) {
     // A failed transaction released the cart already. After the request below the cart stays frozen, as easyCredit may
     // authorize it.
-    if (froze) {
+    if (owned) {
       await unfreezeCartOfOpenAttempt(paymentId);
     }
     throw error;
