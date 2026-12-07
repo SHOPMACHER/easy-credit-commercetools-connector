@@ -20,6 +20,7 @@ If your shop uses connector 1.0.x, read the [upgrade notes](../CHANGELOG.md#upgr
 * [Order recovery job](#order-recovery-job)
 * [Find the used payment](#find-the-used-payment)
 * [Labels and summary](#labels-and-summary)
+* [Show the interest](#show-the-interest)
 * [Capture](#capture)
 * [Refund](#refund)
 * [Test and go live](#test-and-go-live)
@@ -109,7 +110,7 @@ The browser calls the processor directly through the enabler. The processor allo
 | `GET /payments/express/payment-method` | express button component in the cart (`CART`), with the cart session |
 | `POST /payments/express` | express button component on click: on the product page with the session that `prepareCart` returns, in the cart with the cart session |
 
-The BFF also sends one call with `X-Session-Id`: `POST /payments/express/:paymentId/return`, see [Express return](#express-return).
+The BFF also sends two calls with `X-Session-Id`: `POST /payments/express/:paymentId/return`, see [Express return](#express-return), and `GET /payments/:paymentId`, see [Show the interest](#show-the-interest).
 
 The BFF and the back office call the processor with a commercetools OAuth access token (`Authorization: Bearer <token>`):
 
@@ -293,8 +294,8 @@ export function noCartResponse(request: Request): Response {
   return { statusCode: 400, body: JSON.stringify({ message: 'No cart' }), sessionData: request.sessionData };
 }
 
-// Reads the full commercetools payments of a cart.
-export async function getCartPayments(config: EasyCreditBffConfig, token: string, cartId: string): Promise<Payment[]> {
+// Reads the cart with its full commercetools payments.
+export async function getCart(config: EasyCreditBffConfig, token: string, cartId: string): Promise<Cart> {
   const response = await fetch(
     `${config.apiUrl}/${config.projectKey}/carts/${cartId}?expand=${encodeURIComponent('paymentInfo.payments[*]')}`,
     { headers: { Authorization: `Bearer ${token}` } },
@@ -304,9 +305,15 @@ export async function getCartPayments(config: EasyCreditBffConfig, token: string
     throw new Error(`Cart request failed with status ${response.status}`);
   }
 
-  const cart = (await response.json()) as Cart;
+  return (await response.json()) as Cart;
+}
 
+export function getPayments(cart: Cart): Payment[] {
   return (cart.paymentInfo?.payments ?? []).flatMap((reference) => (reference.obj ? [reference.obj] : []));
+}
+
+export async function getCartPayments(config: EasyCreditBffConfig, token: string, cartId: string): Promise<Payment[]> {
+  return getPayments(await getCart(config, token, cartId));
 }
 
 export function isEasyCreditPayment(payment: Payment): boolean {
@@ -356,6 +363,7 @@ import type { ExtensionRegistry } from '@frontastic/extension-types';
 import { authorizeEasyCreditPayment } from './authorizeEasyCreditPayment';
 import { cancelEasyCreditPayment } from './cancelEasyCreditPayment';
 import { expressReturnEasyCreditPayment } from './expressReturnEasyCreditPayment';
+import { getEasyCreditInterest } from './getEasyCreditInterest';
 import { getEasyCreditPayment } from './getEasyCreditPayment';
 import { getEasyCreditSession } from './getEasyCreditSession';
 import { getEasyCreditSettings } from './getEasyCreditSettings';
@@ -366,6 +374,7 @@ export default {
     cart: {
       getEasyCreditSession,
       getEasyCreditPayment,
+      getEasyCreditInterest,
       authorizeEasyCreditPayment,
       cancelEasyCreditPayment,
       prepareExpressCart,
@@ -637,7 +646,7 @@ Run `showEasyCreditPaymentMethods` again when one of these values changes:
 
 The widget shows the easyCredit offer for an amount. It needs `WIDGET_ENABLED=1` in the connector. The label component also needs this value. The checkout component does not.
 
-`WIDGET_VISIBILITY` decides if the widget shows on the product page, in the cart, or on both (default). The widget finds the page from the `placement` option or, without it, from the page path. Pass `placement` on both pages, as in the calls below. Without it, the widget guesses: the template routes `/cart`, `/checkout` and `/p/<sku>` work, other routes can show the widget in the wrong place. See [Placement](./WebComponents.md#placement).
+`WIDGET_VISIBILITY` decides if the widget shows on the product page, in the cart, or on both (default). The widget finds the page from the `placement` option or, without it, from the page path. Pass `placement` on both pages, as in the calls below. Without it, the widget guesses: the template routes `/cart`, `/checkout` and `/p/<sku>` work, also with a locale such as `/de/cart`, other routes can show the widget in the wrong place. See [Placement](./WebComponents.md#placement).
 
 The widget reads `GET /operations/widget-enabled`. This endpoint needs no session. For the payment types that the widget shows, see [Pay by invoice in the widget](./WebComponents.md#pay-by-invoice-in-the-widget).
 
@@ -1508,7 +1517,7 @@ Use this payment for capture and refund. `isInvoice` in the [shared BFF helpers]
 
 **Summary.** `createSummaryBuilder().build({ paymentId, paymentType })` renders the payment details on the review step. It reads `GET /payments/:paymentId` and needs a valid session. Pass the payment type that the shopper selected. The summary then shows the correct type also if the response is an error. See [Web Components](./WebComponents.md#summary-component).
 
-**Interest.** The cart total and the order total do not include the installment interest. The summary component gives the easyCredit `decision` to the easyCredit web component. This guide does not describe what the easyCredit component shows. Show the interest and the total with interest in the order summary of your shop. For the fields and the rules, see [Showing the interest on the storefront](./GetPayment.md#showing-the-interest-on-the-storefront).
+**Interest.** The cart total and the order total do not include the installment interest. The summary component gives the easyCredit `decision` to the easyCredit web component. This guide does not describe what the easyCredit component shows. Show the interest and the total with interest in the order summary of your shop, see [Show the interest](#show-the-interest).
 
 After the return to `urlSuccess`, the browser has no payment ID. Get it from the BFF:
 
@@ -1567,6 +1576,134 @@ export async function mountEasyCreditSummary(): Promise<void> {
   summaryBuilder.build({ paymentId, paymentType }).mount('#easycredit-summary');
 }
 ```
+
+<br />
+
+## Show the interest
+
+For an installment payment, the shopper pays the goods value and the interest. The cart total and the order total contain only the goods value, and the connector authorizes only this amount. easyCredit requires that the review step shows the interest as a separate line and a total that includes it. This applies to the regular and the express checkout. Show both in every place of the review step that shows the total, for example also in a mobile order summary.
+
+The interest is for display only. Do not add it to the cart, for example as a custom line item. The cart total then differs from the easyCredit order value, and [Authorize Payment](./AuthorizePayment.md) fails with `400 AmountMismatch`.
+
+The `decision` of [Get Payment](./GetPayment.md) (`GET /payments/:paymentId`) has the values. The connector reads them from easyCredit on every call. Show the interest line only if all of these checks pass. Otherwise show the cart total without an interest line:
+
+| Check | Reason |
+| --- | --- |
+| `status` is `PREAUTHORIZED` or `AUTHORIZED` | While the status is `OPEN`, easyCredit reports installment values also for pay by invoice. |
+| `paymentType` is `INSTALLMENT_PAYMENT` | The shopper can switch to pay by invoice on the easyCredit page. Pay by invoice has no interest. |
+| `decision.decisionOutcome` is `POSITIVE` | Only a positive decision has a valid installment plan. |
+| `decision.orderValue` equals the cart total | Otherwise the decision is for a different amount, for example after the shopper changed an express cart after the return. [Authorize Payment](./AuthorizePayment.md) handles the changed amount. |
+
+`interest`, `totalValue` and `orderValue` are decimal EUR amounts (`25.76`). The cart has cent amounts (`2576`). Show `totalValue` as the total. Do not add the interest to the cart total yourself. For more rules, for example for the order confirmation page after the order, see [Showing the interest on the storefront](./GetPayment.md#showing-the-interest-on-the-storefront).
+
+**When to read.** Read the interest when the review step opens, and again each time the cart total changes. Do not keep an older result. For an express cart, read it only after `completeExpressReturn` answered `done`, see [Express return](#express-return). Before that, the amount is not final.
+
+> **Recommended pattern**
+>
+> The BFF action applies the checks and returns cent amounts, so the browser only renders them. It calls Get Payment with a timeout of 6 seconds.
+
+```ts
+// BFF. File getEasyCreditInterest.ts. Action "cart/getEasyCreditInterest": the interest and the total for the review step.
+import type { CentPrecisionMoney } from '@commercetools/platform-sdk';
+import type { ActionContext, Request, Response } from '@frontastic/extension-types';
+import {
+  findNewestEasyCreditPayment,
+  getBffToken,
+  getCart,
+  getCartId,
+  getEasyCreditBffConfig,
+  getPayments,
+  noCartResponse,
+} from './easycredit-bff';
+import { getCheckoutSession } from './getEasyCreditSession';
+
+// Frontend stops external calls after 8 s.
+const GET_PAYMENT_TIMEOUT_MS = 6000;
+
+// Both fields are absent if the shop shows no interest line.
+export type EasyCreditInterest = { interest?: CentPrecisionMoney; total?: CentPrecisionMoney };
+
+type GetPaymentBody = {
+  status?: string;
+  paymentType?: string;
+  decision?: { decisionOutcome?: string; orderValue?: number; interest?: number; totalValue?: number };
+};
+
+export function toEasyCreditInterest(body: GetPaymentBody, cartTotal: CentPrecisionMoney): EasyCreditInterest {
+  const { status, paymentType, decision } = body;
+  if (
+    (status !== 'PREAUTHORIZED' && status !== 'AUTHORIZED') ||
+    paymentType !== 'INSTALLMENT_PAYMENT' ||
+    decision?.decisionOutcome !== 'POSITIVE' ||
+    typeof decision.orderValue !== 'number' ||
+    typeof decision.interest !== 'number' ||
+    typeof decision.totalValue !== 'number'
+  ) {
+    return {};
+  }
+
+  const toMoney = (eur: number): CentPrecisionMoney => ({
+    ...cartTotal,
+    centAmount: Math.round(eur * 10 ** cartTotal.fractionDigits),
+  });
+  // A decision for a different amount is stale.
+  if (toMoney(decision.orderValue).centAmount !== cartTotal.centAmount) {
+    return {};
+  }
+
+  return { interest: toMoney(decision.interest), total: toMoney(decision.totalValue) };
+}
+
+export async function getEasyCreditInterest(request: Request, actionContext: ActionContext): Promise<Response> {
+  const cartId = getCartId(request);
+  if (!cartId) {
+    return noCartResponse(request);
+  }
+
+  const config = getEasyCreditBffConfig(actionContext);
+  const cart = await getCart(config, await getBffToken(config), cartId);
+  const payment = findNewestEasyCreditPayment(getPayments(cart));
+  if (!payment) {
+    return { statusCode: 200, body: JSON.stringify({}), sessionData: request.sessionData };
+  }
+
+  const session = await getCheckoutSession(request, config, cartId);
+  const response = await fetch(`${config.processorUrl}/payments/${payment.id}`, {
+    headers: { 'X-Session-Id': session.sessionId },
+    signal: AbortSignal.timeout(GET_PAYMENT_TIMEOUT_MS),
+  });
+  if (!response.ok) {
+    throw new Error(`Get Payment failed with status ${response.status}`);
+  }
+
+  const result = toEasyCreditInterest((await response.json()) as GetPaymentBody, cart.totalPrice);
+
+  return {
+    statusCode: 200,
+    body: JSON.stringify(result),
+    sessionData: { ...request.sessionData, easyCreditSession: session },
+  };
+}
+```
+
+```ts
+// Browser. File easycredit-interest.ts. Review step: call this when the step opens and each time the cart total changes.
+// Copy the type EasyCreditInterest into your storefront if it cannot import it from the extension.
+import type { EasyCreditInterest } from './getEasyCreditInterest';
+
+export async function loadEasyCreditInterest(): Promise<EasyCreditInterest> {
+  try {
+    return await callAction<EasyCreditInterest>('cart/getEasyCreditInterest');
+  } catch {
+    // Without the values, the order summary shows the cart total without an interest line.
+    return {};
+  }
+}
+```
+
+Render `interest` as a separate line, for example *Zinsen für Ratenzahlung*, and `total` in place of the cart total. Without `interest`, show the cart total as before. If the cart total changes while a call runs, use only the result of the latest call.
+
+The demo store reads Get Payment through its action `cart/getECPayment` and applies the same checks in the browser (`getEasyCreditInterest` in `helpers/easyCredit.ts`). If the call fails, it shows the cart total without the interest line, and the shopper can still place the order.
 
 <br />
 

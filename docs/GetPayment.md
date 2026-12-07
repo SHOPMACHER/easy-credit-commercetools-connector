@@ -124,6 +124,8 @@ Rules for rendering:
 
 - Render the interest only after the shopper returned from easyCredit, when the easyCredit `status` is `PREAUTHORIZED` or `AUTHORIZED`. While it is `OPEN`, easyCredit reports installment values even for a bill payment. They are only a preview.
 - Render the interest only if the payment is an installment payment (`paymentType` is `INSTALLMENT_PAYMENT`) and `interest` is present. For `BILL_PAYMENT`, the field is omitted. Show no interest line.
+- Render the interest only if `decisionOutcome` is `POSITIVE`.
+- Render the interest only if `orderValue` equals the cart total. A decision for another amount is stale, for example after the shopper changed an express cart after the return. [Authorize Payment](./AuthorizePayment.md) handles the changed amount.
 - Read the `Authorization` custom fields only when `paymentMethodInfo.method` of the payment is not `BILL_PAYMENT` (installment payments have `easycredit`). The connector removes the fields on a switch to pay by invoice. But this write is best effort, so a stale value can remain until the next Get Payment, Authorize Payment or callback.
 - Show `totalValue` as the total amount that the shopper repays. It equals `orderValue + interest`. Do not calculate it from the cart total, which excludes the interest.
 - Units differ. `interest`, `totalValue` and `orderValue` are decimal EUR amounts (`17.05`). commercetools cart and order amounts are cent amounts (`1705`).
