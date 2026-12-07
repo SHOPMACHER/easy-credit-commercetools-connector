@@ -1223,21 +1223,18 @@ const isStaleAttempt = async (payment: Payment): Promise<boolean> => {
 // A placeholder added for a discarded express attempt stays and passes to the new attempt. A cart the shop froze is
 // refrozen with its strategy, a cart a discarded attempt froze stays Active.
 const discardStaleAttempts = async (cart: Cart): Promise<{ cart: Cart; inherited: ConnectorCartChanges }> => {
-  const discarded: string[] = [];
-  const discardedChanges: ConnectorCartChanges[] = [];
-  let ownedFreeze = false;
+  const discardedPayments: Payment[] = [];
 
   for (const { id } of cart.paymentInfo?.payments ?? []) {
     const payment = await getPaymentById(id);
 
-    if (isEasyCreditPayment(payment)) {
-      if (await isStaleAttempt(payment)) {
-        discarded.push(id);
-        discardedChanges.push(getConnectorCartChanges(payment));
-        ownedFreeze ||= ownsCartFreeze(payment);
-      }
+    if (isEasyCreditPayment(payment) && (await isStaleAttempt(payment))) {
+      discardedPayments.push(payment);
     }
   }
+
+  const discarded = discardedPayments.map(({ id }) => id);
+  const discardedChanges = discardedPayments.map(getConnectorCartChanges);
 
   if (discarded.length === 0) {
     return { cart, inherited: { placeholder: false } };
@@ -1254,7 +1251,7 @@ const discardStaleAttempts = async (cart: Cart): Promise<{ cart: Cart; inherited
 
   const isFrozen = cart.cartState === CTCartState.Frozen;
   // A freeze of a discarded attempt is released; only a freeze of the shop is restored.
-  const refreeze = isFrozen && !ownedFreeze;
+  const refreeze = isFrozen && !discardedPayments.some(ownsCartFreeze);
 
   const updated = await updateCart(cart, [
     ...(isFrozen ? [{ action: 'unfreezeCart' as const }] : []),
