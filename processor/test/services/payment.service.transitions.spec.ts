@@ -6,6 +6,8 @@ import { getPaymentById, updatePayment } from '../../src/commercetools/payment.c
 import { initEasyCreditClient } from '../../src/client/easycredit.client';
 import { log } from '../../src/libs/logger';
 import { getShippingAddress, getShippingDestinations } from '../../src/utils/map.utils';
+import { getPaymentTypesAvailability } from '../../src/services/webshop.service';
+import { getPaymentTypeExclusion } from '../../src/services/paymentTypeRestriction.service';
 
 jest.mock('../../src/commercetools/cart.commercetools');
 
@@ -18,6 +20,7 @@ jest.mock('../../src/client/easycredit.client');
 jest.mock('../../src/libs/logger');
 jest.mock('../../src/utils/map.utils');
 jest.mock('../../src/services/webshop.service');
+jest.mock('../../src/services/paymentTypeRestriction.service');
 jest.mock('../../src/utils/config.utils', () => ({
   getPaymentTypeConfig:
     jest.requireActual<typeof import('../../src/utils/config.utils')>('../../src/utils/config.utils')
@@ -91,7 +94,10 @@ const ec = (status: string, orderValue = 100) => ({
   transaction: { financingTerm: 12, paymentType: ctMethod, orderDetails: { orderValue, orderId: PAYMENT_ID } },
 });
 
-const writes = () => mock(updatePayment).mock.calls.map((c) => c[1][0].state);
+const writes = () =>
+  mock(updatePayment)
+    .mock.calls.filter((c) => c[1][0].action === 'changeTransactionState')
+    .map((c) => c[1][0].state);
 
 const divergenceLogs = () =>
   mock(log.error).mock.calls.filter(
@@ -126,7 +132,9 @@ beforeEach(() => {
   mock(updatePayment)
     .mockReset()
     .mockImplementation(async (_p, actions) => {
-      ctState = actions[0].state;
+      if (actions[0].action === 'changeTransactionState') {
+        ctState = actions[0].state;
+      }
       ctVersion += 1;
       return buildPayment();
     });
@@ -140,6 +148,13 @@ beforeEach(() => {
   mock(getShippingDestinations)
     .mockReset()
     .mockImplementation((c: any) => [c.shippingAddress]);
+  mock(getPaymentTypeExclusion).mockReset().mockResolvedValue({ productTypeKeys: [], customLineItems: [] });
+  mock(getPaymentTypesAvailability)
+    .mockReset()
+    .mockResolvedValue({
+      INSTALLMENT_PAYMENT: { enabled: true, available: true, minAmount: 50, maxAmount: 5000 },
+      BILL_PAYMENT: { enabled: true, available: true, minAmount: 50, maxAmount: 5000 },
+    });
   mock(log.error).mockClear();
   mock(log.warn).mockClear();
   client.getPayment.mockReset();

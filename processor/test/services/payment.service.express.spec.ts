@@ -93,6 +93,9 @@ const redirectLinks = {
 const BILL = ECTransactionPaymentType.ECTransactionBillPayment;
 const INSTALLMENT = ECTransactionPaymentType.ECTransactionInstallmentPayment;
 
+const cartActions = () =>
+  jest.mocked(updateCart).mock.calls.flatMap(([, actions]) => actions.map(({ action }) => action));
+
 // Applies the cart actions the service sends, so later steps see the updated cart.
 const applyCartActions = async (
   current: Cart,
@@ -197,17 +200,17 @@ describe('express payment creation', () => {
       expect(getCartById).toHaveBeenCalledWith('session-cart');
       expect(updateCart).toHaveBeenCalledWith(expect.anything(), [
         { action: 'setShippingAddress', address: { country: 'DE' } },
-        { action: 'freezeCart' },
       ]);
+      expect(cartActions()).not.toContain('freezeCart');
       expect(createECPaymentMock).toHaveBeenCalledWith(expect.objectContaining({ paymentType }));
     });
 
-    it('should keep an existing shipping address when freezing', async () => {
+    it('should keep an existing shipping address and leave the cart Active', async () => {
       mockCreateFlow(expressCart(500, { shippingAddress: address }));
 
       await handleCreateExpressPayment('session-cart', redirectLinks, INSTALLMENT);
 
-      expect(updateCart).toHaveBeenCalledWith(expect.anything(), [{ action: 'freezeCart' }]);
+      expect(cartActions()).toEqual(['addPayment']);
     });
 
     it('should leave customer and addresses out of the easyCredit transaction', async () => {
@@ -439,7 +442,6 @@ describe('express payment creation', () => {
         expect(updateCart).toHaveBeenCalledWith(expect.anything(), [
           { action: 'setShippingAddress', address: { country: 'DE' } },
           { action: 'setShippingMethod', shippingMethod: { typeId: 'shipping-method', id: 'standard' } },
-          { action: 'freezeCart' },
         ]);
       });
 
@@ -452,7 +454,6 @@ describe('express payment creation', () => {
         expect(getMatchingShippingMethods).toHaveBeenCalledWith(expect.anything(), undefined);
         expect(updateCart).toHaveBeenCalledWith(expect.anything(), [
           { action: 'setShippingMethod', shippingMethod: { typeId: 'shipping-method', id: 'standard' } },
-          { action: 'freezeCart' },
         ]);
       });
 
@@ -467,17 +468,16 @@ describe('express payment creation', () => {
         await handleCreateExpressPayment('session-cart', redirectLinks, INSTALLMENT);
 
         expect(getMatchingShippingMethods).not.toHaveBeenCalled();
-        expect(updateCart).toHaveBeenCalledWith(expect.anything(), [{ action: 'freezeCart' }]);
+        expect(cartActions()).toEqual(['addPayment']);
       });
 
-      it('should freeze without a method when none matches', async () => {
+      it('should set only the placeholder when no method matches', async () => {
         mockCreateFlow(expressCart(500));
 
         await handleCreateExpressPayment('session-cart', redirectLinks, INSTALLMENT);
 
         expect(updateCart).toHaveBeenCalledWith(expect.anything(), [
           { action: 'setShippingAddress', address: { country: 'DE' } },
-          { action: 'freezeCart' },
         ]);
       });
 
@@ -511,7 +511,6 @@ describe('express payment creation', () => {
           'rejected',
         );
         expect(updateCart).toHaveBeenLastCalledWith(expect.anything(), [
-          { action: 'unfreezeCart' },
           { action: 'setShippingMethod' },
           { action: 'removePayment', payment: { typeId: 'payment', id: 'payment123' } },
         ]);
@@ -794,13 +793,12 @@ describe('express payment creation', () => {
       }
     });
 
-    it('should re-validate in express mode when freezing reprices the cart', async () => {
+    it('should re-validate in express mode when the placeholder reprices the cart', async () => {
       mockCreateFlow(expressCart(500));
       jest
         .mocked(updateCart)
         .mockImplementationOnce(
-          async (current) =>
-            ({ ...current, cartState: 'Frozen', totalPrice: { ...current.totalPrice, centAmount: 49000 } }) as Cart,
+          async (current) => ({ ...current, totalPrice: { ...current.totalPrice, centAmount: 49000 } }) as Cart,
         );
 
       await handleCreateExpressPayment('session-cart', redirectLinks, INSTALLMENT);
@@ -810,15 +808,14 @@ describe('express payment creation', () => {
       );
     });
 
-    it('should unfreeze the cart, remove the placeholder and the payment when easyCredit rejects the init', async () => {
+    it('should remove the placeholder and the payment when easyCredit rejects the init', async () => {
       mockCreateFlow(expressCart(500));
       createECPaymentMock.mockImplementation(async () => {
         throw new Errorx({ code: 'BadRequest', message: 'rejected', httpErrorStatus: 400 });
       });
 
       await expect(handleCreateExpressPayment('session-cart', redirectLinks, INSTALLMENT)).rejects.toThrow('rejected');
-      expect(updateCart).toHaveBeenLastCalledWith(expect.objectContaining({ cartState: 'Frozen' }), [
-        { action: 'unfreezeCart' },
+      expect(updateCart).toHaveBeenLastCalledWith(expect.objectContaining({ cartState: 'Active' }), [
         { action: 'setShippingAddress' },
         { action: 'removePayment', payment: { typeId: 'payment', id: 'payment123' } },
       ]);
@@ -832,7 +829,6 @@ describe('express payment creation', () => {
 
       await expect(handleCreateExpressPayment('session-cart', redirectLinks, INSTALLMENT)).rejects.toThrow('rejected');
       expect(updateCart).toHaveBeenLastCalledWith(expect.anything(), [
-        { action: 'unfreezeCart' },
         { action: 'removePayment', payment: { typeId: 'payment', id: 'payment123' } },
       ]);
     });
@@ -844,10 +840,7 @@ describe('express payment creation', () => {
         .mockRejectedValue(new Errorx({ code: 'InvalidInput', message: 'no type', httpErrorStatus: 400 }));
 
       await expect(handleCreateExpressPayment('session-cart', redirectLinks, INSTALLMENT)).rejects.toThrow('no type');
-      expect(updateCart).toHaveBeenLastCalledWith(expect.anything(), [
-        { action: 'unfreezeCart' },
-        { action: 'setShippingAddress' },
-      ]);
+      expect(updateCart).toHaveBeenLastCalledWith(expect.anything(), [{ action: 'setShippingAddress' }]);
     });
 
     describe('with a bill payment blacklist', () => {

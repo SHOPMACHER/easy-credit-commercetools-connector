@@ -449,7 +449,7 @@ describe('Payment handlers', () => {
       jest.clearAllMocks();
     });
 
-    it('should successfully create a payment and freeze the cart', async () => {
+    it('should create a payment and leave the cart Active for the authorization to freeze', async () => {
       const mockCart = {
         cartState: 'Active',
         lineItems: [],
@@ -487,13 +487,17 @@ describe('Payment handlers', () => {
       );
 
       expect(result).toEqual(mockECPayment);
-      expect(updateCart).toHaveBeenCalledWith(mockCart, [{ action: 'freezeCart' }]);
+      expect(
+        (updateCart as jest.Mock).mock.calls
+          .flatMap((c) => c[1] as { action: string }[])
+          .some(({ action }) => action === 'freezeCart'),
+      ).toBe(false);
       expect(createPayment).toHaveBeenCalled();
     });
 
-    it('should handle failure of decisionOutcome and unfreeze the cart', async () => {
+    it('should handle failure of decisionOutcome and unfreeze a cart the shop froze', async () => {
       const mockCart = {
-        cartState: 'Active',
+        cartState: 'Frozen',
         lineItems: [],
         customLineItems: [],
         totalPrice: { currencyCode: 'EUR', centAmount: 1000 },
@@ -537,18 +541,15 @@ describe('Payment handlers', () => {
       expect(updateCart).toHaveBeenCalledWith(frozenCart, [{ action: 'unfreezeCart' }]);
     });
 
-    it('should unfreeze the cart if payment creation fails', async () => {
+    it('should leave an Active cart untouched if payment creation fails', async () => {
       const mockCart = {
         cartState: 'Active',
         lineItems: [],
         customLineItems: [],
         totalPrice: { currencyCode: 'EUR', centAmount: 1000 },
       };
-      const frozenCart = { ...mockCart, cartState: 'Frozen' };
       // @ts-expect-error mocked
       (getCartById as jest.Mock).mockResolvedValue(mockCart);
-      // @ts-expect-error mocked
-      (updateCart as jest.Mock).mockResolvedValue(frozenCart);
       // @ts-expect-error mocked
       (createPayment as jest.Mock).mockRejectedValue(new Error('Payment creation failed'));
 
@@ -563,23 +564,20 @@ describe('Payment handlers', () => {
           shopRelationship,
         ),
       ).rejects.toThrow('Payment creation failed');
-      expect(updateCart).toHaveBeenCalledWith(frozenCart, [{ action: 'unfreezeCart' }]);
+      expect(updateCart).not.toHaveBeenCalled();
     });
 
-    it('should keep the original error if unfreezing the cart fails', async () => {
+    it('should keep the original error if unfreezing a cart the shop froze fails', async () => {
       const mockCart = {
-        cartState: 'Active',
+        cartState: 'Frozen',
         lineItems: [],
         customLineItems: [],
         totalPrice: { currencyCode: 'EUR', centAmount: 1000 },
       };
       // @ts-expect-error mocked
       (getCartById as jest.Mock).mockResolvedValue(mockCart);
-      (updateCart as jest.Mock)
-        // @ts-expect-error mocked
-        .mockResolvedValueOnce({ ...mockCart, cartState: 'Frozen' })
-        // @ts-expect-error mocked
-        .mockRejectedValueOnce(new Error('Unfreeze failed'));
+      // @ts-expect-error mocked
+      (updateCart as jest.Mock).mockRejectedValueOnce(new Error('Unfreeze failed'));
       // @ts-expect-error mocked
       (createPayment as jest.Mock).mockRejectedValue(new Error('Payment creation failed'));
 
@@ -678,7 +676,7 @@ describe('Payment handlers', () => {
       expect(updateCart).not.toHaveBeenCalled();
     });
 
-    describe('payment type, freeze strategy and orphan cleanup', () => {
+    describe('payment type, shop freeze and orphan cleanup', () => {
       const redirectLinks = {
         urlSuccess: 'https://example.com/success',
         urlCancellation: 'https://example.com/cancel',
@@ -690,11 +688,8 @@ describe('Payment handlers', () => {
       const frozenCart = { ...activeCart, cartState: 'Frozen', freezeStrategy: 'HardFreeze' };
       const ctPayment = { id: 'payment123' };
       const positiveECPayment = { transactionInformation: { decision: { decisionOutcome: 'POSITIVE' } } };
-      const freezeActions = [{ action: 'freezeCart' }];
-      const cleanupActions = [
-        { action: 'unfreezeCart' },
-        { action: 'removePayment', payment: { typeId: 'payment', id: 'payment123' } },
-      ];
+      const removePayment = { action: 'removePayment', payment: { typeId: 'payment', id: 'payment123' } };
+      const cleanupActions = [removePayment];
       const bill = ECTransactionPaymentType.ECTransactionBillPayment;
       let createECPayment: jest.Mock;
 
@@ -704,7 +699,7 @@ describe('Payment handlers', () => {
         createECPayment.mockResolvedValue(positiveECPayment as never);
         (initEasyCreditClient as jest.Mock).mockReturnValue({ createPayment: createECPayment });
         (getCartById as jest.Mock).mockResolvedValue(activeCart as never);
-        (updateCart as jest.Mock).mockResolvedValue(frozenCart as never);
+        (updateCart as jest.Mock).mockResolvedValue(activeCart as never);
         (createPayment as jest.Mock).mockResolvedValue(ctPayment as never);
         (updatePayment as jest.Mock).mockResolvedValue(ctPayment as never);
         (mapCTCartToCTPayment as jest.Mock).mockReturnValue({ draft: true });
@@ -728,7 +723,7 @@ describe('Payment handlers', () => {
         await handleCreatePayment('cart123', redirectLinks, shopRelationship);
 
         expect(mapCTCartToCTPayment).toHaveBeenCalledWith(
-          frozenCart,
+          activeCart,
           ECTransactionPaymentType.ECTransactionInstallmentPayment,
           { express: false, placeholderAddress: false },
         );
@@ -745,7 +740,7 @@ describe('Payment handlers', () => {
           expect.any(Array),
           'BILL_PAYMENT',
         );
-        expect(mapCTCartToCTPayment).toHaveBeenCalledWith(frozenCart, bill, {
+        expect(mapCTCartToCTPayment).toHaveBeenCalledWith(activeCart, bill, {
           express: false,
           placeholderAddress: false,
         });
@@ -772,17 +767,20 @@ describe('Payment handlers', () => {
         );
       });
 
-      it('should freeze an active cart with the default strategy', async () => {
+      it('should leave an Active cart Active, as the authorization freezes it', async () => {
         await handleCreatePayment('cart123', redirectLinks, shopRelationship);
 
-        expect(updateCart).toHaveBeenNthCalledWith(1, activeCart, freezeActions);
+        expect(updateCart).toHaveBeenCalledTimes(1);
+        expect(updateCart).toHaveBeenCalledWith(activeCart, [
+          { action: 'addPayment', payment: { typeId: 'payment', id: 'payment123' } },
+        ]);
       });
 
       it.each([
         ['HardFreeze', frozenCart],
         ['SoftFreeze', { ...activeCart, cartState: 'Frozen', freezeStrategy: 'SoftFreeze' }],
         ['a missing strategy', { ...activeCart, cartState: 'Frozen' }],
-      ])('should not freeze again a cart frozen with %s', async (_, cart) => {
+      ])('should keep a cart the shop froze with %s as it is', async (_, cart) => {
         (getCartById as jest.Mock).mockResolvedValue(cart as never);
 
         await handleCreatePayment('cart123', redirectLinks, shopRelationship);
@@ -808,33 +806,44 @@ describe('Payment handlers', () => {
         expect(createPayment).not.toHaveBeenCalled();
       });
 
-      it('should unfreeze and remove the orphan payment if the easyCredit call fails', async () => {
+      it('should remove the orphan payment if the easyCredit call fails', async () => {
         const error = new Error('easyCredit down');
         createECPayment.mockRejectedValue(error as never);
 
         await expect(handleCreatePayment('cart123', redirectLinks, shopRelationship)).rejects.toThrow(error);
 
-        expect(updateCart).toHaveBeenCalledTimes(3);
-        expect(updateCart).toHaveBeenLastCalledWith(frozenCart, cleanupActions);
+        expect(updateCart).toHaveBeenCalledTimes(2);
+        expect(updateCart).toHaveBeenLastCalledWith(activeCart, cleanupActions);
         expect(updatePayment).not.toHaveBeenCalled();
       });
 
-      it('should unfreeze and remove the orphan payment if building the easyCredit payload fails', async () => {
+      it('should unfreeze a cart the shop froze and remove the orphan payment if the easyCredit call fails', async () => {
+        (getCartById as jest.Mock).mockResolvedValue(frozenCart as never);
+        (updateCart as jest.Mock).mockResolvedValue(frozenCart as never);
+        createECPayment.mockRejectedValue(new Error('easyCredit down') as never);
+
+        await expect(handleCreatePayment('cart123', redirectLinks, shopRelationship)).rejects.toThrow(
+          'easyCredit down',
+        );
+
+        expect(updateCart).toHaveBeenLastCalledWith(frozenCart, [{ action: 'unfreezeCart' }, removePayment]);
+      });
+
+      it('should remove the orphan payment if building the easyCredit payload fails', async () => {
         const error = new Error('mapping failed');
         (mapCTCartToECPayment as jest.Mock).mockRejectedValue(error as never);
 
         await expect(handleCreatePayment('cart123', redirectLinks, shopRelationship)).rejects.toThrow(error);
 
         expect(createECPayment).not.toHaveBeenCalled();
-        expect(updateCart).toHaveBeenLastCalledWith(frozenCart, cleanupActions);
+        expect(updateCart).toHaveBeenLastCalledWith(activeCart, cleanupActions);
       });
 
       it('should keep the original error if the orphan cleanup fails', async () => {
         const error = new Error('easyCredit down');
         createECPayment.mockRejectedValue(error as never);
         (updateCart as jest.Mock)
-          .mockResolvedValueOnce(frozenCart as never)
-          .mockResolvedValueOnce(frozenCart as never)
+          .mockResolvedValueOnce(activeCart as never)
           .mockRejectedValueOnce(new Error('cleanup failed') as never);
 
         await expect(handleCreatePayment('cart123', redirectLinks, shopRelationship)).rejects.toThrow(error);
@@ -845,7 +854,7 @@ describe('Payment handlers', () => {
         );
       });
 
-      it('should only unfreeze, and keep the payment, on a NEGATIVE decision', async () => {
+      it('should keep the payment and leave an Active cart as it is on a NEGATIVE decision', async () => {
         createECPayment.mockResolvedValue({
           transactionInformation: { decision: { decisionOutcome: 'NEGATIVE', decisionOutcomeText: 'NEGATIVE' } },
           transactionId: 'tx123',
@@ -855,23 +864,22 @@ describe('Payment handlers', () => {
           MultiErrorx,
         );
 
-        expect(updateCart).toHaveBeenLastCalledWith(frozenCart, [{ action: 'unfreezeCart' }]);
+        expect(updateCart).toHaveBeenCalledTimes(1);
         expect(updateCart).not.toHaveBeenCalledWith(expect.anything(), cleanupActions);
       });
 
-      it('should unfreeze and remove the payment when the transaction update fails after the easyCredit call', async () => {
+      it('should remove the payment when the transaction update fails after the easyCredit call', async () => {
         (updatePayment as jest.Mock).mockRejectedValue(new Error('CT down') as never);
 
         await expect(handleCreatePayment('cart123', redirectLinks, shopRelationship)).rejects.toThrow('CT down');
 
-        expect(updateCart).toHaveBeenLastCalledWith(frozenCart, cleanupActions);
+        expect(updateCart).toHaveBeenLastCalledWith(activeCart, cleanupActions);
       });
 
       it('should keep the original error if the cleanup fails after a failed transaction update', async () => {
         (updatePayment as jest.Mock).mockRejectedValue(new Error('CT down') as never);
         (updateCart as jest.Mock)
-          .mockResolvedValueOnce(frozenCart as never)
-          .mockResolvedValueOnce(frozenCart as never)
+          .mockResolvedValueOnce(activeCart as never)
           .mockRejectedValueOnce(new Error('cleanup failed') as never);
 
         await expect(handleCreatePayment('cart123', redirectLinks, shopRelationship)).rejects.toThrow('CT down');
@@ -880,8 +888,67 @@ describe('Payment handlers', () => {
       it('should not clean up when the transaction update succeeds', async () => {
         await handleCreatePayment('cart123', redirectLinks, shopRelationship);
 
-        expect(updateCart).toHaveBeenCalledTimes(2);
+        expect(updateCart).toHaveBeenCalledTimes(1);
         expect(updateCart).not.toHaveBeenCalledWith(expect.anything(), cleanupActions);
+      });
+
+      it('should keep the planned amount when attaching the payment does not reprice the cart', async () => {
+        await handleCreatePayment('cart123', redirectLinks, shopRelationship);
+
+        expect(validatePaymentTypeAvailability).toHaveBeenCalledTimes(1);
+        expect(updatePayment).toHaveBeenCalledWith(
+          ctPayment,
+          expect.not.arrayContaining([expect.objectContaining({ action: 'changeAmountPlanned' })]),
+        );
+      });
+
+      it('should re-validate and sync the planned amount when attaching the payment reprices the cart', async () => {
+        const repricedTotal = { currencyCode: 'EUR', centAmount: 51000, fractionDigits: 2 };
+        const repriced = { ...activeCart, totalPrice: repricedTotal };
+        (updateCart as jest.Mock).mockResolvedValueOnce(repriced as never);
+
+        await handleCreatePayment('cart123', redirectLinks, shopRelationship);
+
+        expect(validatePaymentTypeAvailability).toHaveBeenCalledTimes(2);
+        expect(validatePaymentTypeAvailability).toHaveBeenLastCalledWith(
+          510,
+          expect.anything(),
+          expect.anything(),
+          expect.any(Array),
+          'INSTALLMENT_PAYMENT',
+        );
+        expect(mapCTCartToECPayment).toHaveBeenCalledWith(
+          repriced,
+          ctPayment,
+          redirectLinks,
+          customerRelationship,
+          ECTransactionPaymentType.ECTransactionInstallmentPayment,
+          { express: false },
+        );
+        expect(updatePayment).toHaveBeenCalledWith(ctPayment, [
+          { action: 'changeAmountPlanned', amount: { currencyCode: 'EUR', centAmount: 51000 } },
+          expect.objectContaining({
+            action: 'addTransaction',
+            transaction: expect.objectContaining({ amount: repricedTotal }),
+          }),
+        ]);
+      });
+
+      it('should remove the payment without an easyCredit call if the repriced cart fails the checks', async () => {
+        const repriced = { ...activeCart, totalPrice: { currencyCode: 'EUR', centAmount: 51000, fractionDigits: 2 } };
+        (updateCart as jest.Mock).mockResolvedValueOnce(repriced as never);
+        (validatePaymentTypeAvailability as jest.Mock)
+          .mockImplementationOnce(() => undefined)
+          .mockImplementationOnce((_a, _b, _c, errors) => {
+            // @ts-expect-error mocked
+            errors.push(new Errorx({ httpErrorStatus: 400, code: 'InvalidAmount', message: 'Too high' }));
+          });
+
+        await expect(handleCreatePayment('cart123', redirectLinks, shopRelationship)).rejects.toThrow(MultiErrorx);
+
+        expect(createECPayment).not.toHaveBeenCalled();
+        expect(updatePayment).not.toHaveBeenCalled();
+        expect(updateCart).toHaveBeenLastCalledWith(repriced, cleanupActions);
       });
 
       it('should write a Failure transaction and not remove the payment on a NEGATIVE decision', async () => {

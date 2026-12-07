@@ -224,6 +224,7 @@ export type ECGetPaymentResponse = {
       // Entered by the shopper on the easyCredit page for express.
       invoiceAddress?: Partial<ECTransactionOrderDetailsAddress> | null;
       shippingAddress?: Partial<ECTransactionOrderDetailsAddress> | null;
+      shoppingCartInformation?: ECTransactionOrderDetailsShoppingCartInformation[] | null;
     };
     // Data minimization: only the fields the express return takes over are typed, nothing else is read.
     customer?: {

@@ -1,6 +1,8 @@
 import { FieldDefinition, ResourceTypeId } from '@commercetools/platform-sdk';
 import { createApiRoot } from '../client/create.client';
 import {
+  EASYCREDIT_AUTHORIZATION_SENT_FIELD,
+  EASYCREDIT_CART_FROZEN_FIELD,
   EASYCREDIT_EXPRESS_FIELD,
   EASYCREDIT_EXPRESS_PLACEHOLDER_FIELD,
   EASYCREDIT_EXPRESS_SHIPPING_METHOD_FIELD,
@@ -41,6 +43,28 @@ const TRANSACTION_FIELD_DEFINITIONS: FieldDefinition[] = [
     required: false,
     type: {
       name: 'Number',
+    },
+  },
+  {
+    name: EASYCREDIT_CART_FROZEN_FIELD,
+    label: {
+      en: 'EasyCredit Cart Frozen By Connector',
+      de: 'EasyCredit Warenkorb vom Connector eingefroren',
+    },
+    required: false,
+    type: {
+      name: 'Boolean',
+    },
+  },
+  {
+    name: EASYCREDIT_AUTHORIZATION_SENT_FIELD,
+    label: {
+      en: 'EasyCredit Authorization Sent',
+      de: 'EasyCredit Autorisierung gesendet',
+    },
+    required: false,
+    type: {
+      name: 'Boolean',
     },
   },
 ];

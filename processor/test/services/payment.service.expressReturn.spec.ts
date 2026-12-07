@@ -19,6 +19,7 @@ import { log } from '../../src/libs/logger';
 import { paymentsRoute } from '../../src/routes/payment.route';
 import { errorHandler } from '../../src/libs/fastify/error-handler';
 import { ECGetPaymentResponse, ECTransactionPaymentType, ECTransactionSummary } from '../../src/types/payment.types';
+import { mapCTCartToECUpdate } from '../../src/utils/map.utils';
 
 // Runs the real service, validators and mappers against a stateful fake of commercetools and easyCredit.
 jest.mock('../../src/commercetools/cart.commercetools');
@@ -243,7 +244,19 @@ const applyPaymentAction = (payment: Payment, action: PaymentUpdateAction): Paym
 
 const setup = ({ cart, payment, ec }: { cart: Cart; payment: Payment; ec: ECGetPaymentResponse }) => {
   state = { cart, payment };
-  ecPayment = ec;
+  // easyCredit holds the items the connector sent at create, unless a test set others.
+  ecPayment = ec.transaction?.orderDetails?.shoppingCartInformation
+    ? ec
+    : ({
+        ...ec,
+        transaction: {
+          ...ec.transaction,
+          orderDetails: {
+            ...ec.transaction.orderDetails,
+            shoppingCartInformation: mapCTCartToECUpdate(cart).shoppingCartInformation,
+          },
+        },
+      } as ECGetPaymentResponse);
   jest.mocked(getCartIdFromContext).mockReturnValue('session-cart');
   jest.mocked(getCartById).mockImplementation(async () => state.cart);
   jest.mocked(getCartByPaymentId).mockImplementation(async () => state.cart);
@@ -303,7 +316,20 @@ beforeEach(() => {
   jest.clearAllMocks();
   resetWebshopInfoCache();
   getECPayment = jest.fn(async () => ecPayment);
-  updateECPayment = jest.fn(async (_id: string, payload: { orderValue: number }) => summary(payload.orderValue));
+  // A PATCH replaces what a later GET returns (sandbox 2026-12-04), not the object a caller already holds.
+  updateECPayment = jest.fn(async (_id: string, payload: { orderValue: number }) => {
+    const { shoppingCartInformation } = payload as Partial<ReturnType<typeof mapCTCartToECUpdate>>;
+    if (shoppingCartInformation) {
+      ecPayment = {
+        ...ecPayment,
+        transaction: {
+          ...ecPayment.transaction,
+          orderDetails: { ...ecPayment.transaction.orderDetails, shoppingCartInformation },
+        },
+      };
+    }
+    return summary(payload.orderValue);
+  });
   authorizeECPayment = jest.fn(async () => true);
   (initEasyCreditClient as jest.Mock).mockReturnValue({
     getWebshopInfo: jest.fn(async () => webshopInfo),
@@ -1067,6 +1093,32 @@ describe('handleAuthorizeECPayment for express', () => {
     expect(authorizeECPayment).toHaveBeenCalled();
     expect(authorization('Pending')).toMatchObject([{ amount: { centAmount: 51290 } }]);
     expect(authorization('Failure')).toMatchObject([{ id: 'tx-1' }]);
+  });
+
+  it('accepts the items an express PATCH sent', async () => {
+    returned({
+      lineItems: [{ ...item(40000), variant: { sku: 'sku-2' } }],
+      totalPrice: { type: 'centPrecision', currencyCode: 'EUR', centAmount: 40495, fractionDigits: 2 },
+    });
+    // easyCredit still holds the item of the init.
+    ecPayment.transaction.orderDetails.shoppingCartInformation = mapCTCartToECUpdate(
+      buildCart(50000),
+    ).shoppingCartInformation;
+
+    await handleAuthorizeECPayment('payment123');
+
+    expect(updateECPayment).toHaveBeenCalledWith(
+      'tech123',
+      expect.objectContaining({
+        orderValue: 404.95,
+        shoppingCartInformation: [
+          expect.objectContaining({ articleNumber: [{ numberType: 'GTIN', number: 'sku-2' }] }),
+        ],
+      }),
+      expect.anything(),
+    );
+    expect(authorizeECPayment).toHaveBeenCalled();
+    expect(authorization('Pending')).toMatchObject([{ amount: { centAmount: 40495 } }]);
   });
 
   it('should refuse the authorization when the PATCH of a changed total is negative', async () => {

@@ -36,7 +36,7 @@ To cancel a payment, the customer must have a payment that is created but not pa
 
 ## Switching to another payment method
 
-The connector cannot see when a shopper picks a payment method that is not easyCredit in the shop checkout. In this case, the shop must call this webhook for the open easyCredit payment of the cart, if its `Authorization` transaction is `Initial`. If the shop does not call the webhook, the cart stays `Frozen` with the old easyCredit payment. The connector froze the cart when it created the payment (see [Create Payment](./CreatePayment.md#cart-freeze)). The call sets the `Authorization` transaction to `Failure` and unfreezes the cart, as described below. If the transaction is `Pending` or `Success`, do not call this webhook. The webhook refuses the cancel (`400 PaymentInProgress` or `400 TransactionIsAuthorized`). The shopper must not switch the payment method for this cart. The [order recovery job](./CommercetoolsFrontendIntegration.md#order-recovery-job) completes the payment.
+The connector cannot see when a shopper picks a payment method that is not easyCredit in the shop checkout. In this case, the shop should call this webhook for the open easyCredit payment of the cart, if its `Authorization` transaction is `Initial`. The cart is not frozen until the authorization (see [Create Payment](./CreatePayment.md#cart-freeze)), so the checkout also works without the call. Without it, the old easyCredit payment stays `Initial` on the cart and goes into the order, and an express placeholder stays on the cart. The call sets the `Authorization` transaction to `Failure` and cleans up the cart, as described below. If the transaction is `Pending` or `Success`, do not call this webhook. The webhook refuses the cancel (`400 PaymentInProgress` or `400 TransactionIsAuthorized`). The shopper must not switch the payment method for this cart. The [order recovery job](./CommercetoolsFrontendIntegration.md#order-recovery-job) completes the payment.
 
 If the shopper switches to easyCredit again (installment or pay by invoice), you do not need to call the cancel webhook. [Create Payment](./CreatePayment.md#switching-in-the-shop-checkout) discards the stale attempt itself. It refuses a `Pending` attempt with `400 PaymentInProgress`. The cancel webhook also refuses a `Pending` attempt. Wait for the order recovery job.
 
@@ -44,7 +44,7 @@ If easyCredit no longer finds the transaction because it expired (in the sandbox
 
 The call is idempotent. If the `Authorization` transaction is already `Failure`, the connector does not change the payment. It still responds with success or the redirect. This occurs, for example, when the shopper opens the cancel link again through the browser history.
 
-After the cancellation, the cart unfreezes. The exception: another easyCredit payment on the same cart is still `Initial` or `Pending`, or is `Success` and waits for its order. A new checkout discards older `Initial` easyCredit payments on the cart (see the create flow). The checkout is refused while one is `Pending` or authorized at easyCredit.
+After the cancellation, the cart is cleaned up, see [Cart cleanup](#cart-cleanup). The exception: another easyCredit payment on the same cart is still `Initial` or `Pending`, or is `Success` and waits for its order. A new checkout discards older `Initial` easyCredit payments on the cart (see the create flow). The checkout is refused while one is `Pending` or authorized at easyCredit.
 
 <br />
 
