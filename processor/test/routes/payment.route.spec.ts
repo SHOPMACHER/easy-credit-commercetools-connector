@@ -2,7 +2,6 @@ import fastify, { RouteOptions } from 'fastify';
 import { paymentsRoute } from '../../src/routes/payment.route';
 import {
   handleAuthorizeECPayment,
-  handleCapturePayment,
   handleCreatePayment,
   handleGetPayment,
   handlePaymentMethod,
@@ -18,6 +17,7 @@ import {
   SessionHeaderAuthenticationHook,
 } from '@commercetools/connect-payments-sdk';
 import { IncomingHttpHeaders } from 'node:http';
+import { captureAndRecordError } from '../../src/services/captureError.service';
 import { errorHandler } from '../../src/libs/fastify/error-handler';
 import { GetPaymentMethodParamsSchema } from '../../src/dtos/payments/getPaymentMethod.dto';
 import { afterAll, afterEach, beforeAll, describe, expect, it, jest } from '@jest/globals';
@@ -28,8 +28,11 @@ jest.mock('../../src/services/payment.service', () => ({
   handleCreatePayment: jest.fn(),
   handlePaymentMethod: jest.fn(),
   handleGetPayment: jest.fn(),
-  handleCapturePayment: jest.fn(),
   handleRefundPayment: jest.fn(),
+}));
+
+jest.mock('../../src/services/captureError.service', () => ({
+  captureAndRecordError: jest.fn(),
 }));
 
 // The regular routes pass the session's cart, so the service cleans up only that cart.
@@ -447,7 +450,7 @@ describe('paymentsRoute', () => {
       const paymentId = 'payment123';
       const mockRequest = { trackingNumber: 'track123' };
       // @ts-expect-error mocked
-      (handleCapturePayment as jest.Mock).mockResolvedValue(undefined);
+      (captureAndRecordError as jest.Mock).mockResolvedValue(undefined);
 
       const response = await app.inject({
         method: 'POST',
@@ -461,7 +464,7 @@ describe('paymentsRoute', () => {
 
       expect(response.statusCode).toBe(204);
       expect(response.body).toBe('');
-      expect(handleCapturePayment).toHaveBeenCalledWith(paymentId, mockRequest.trackingNumber);
+      expect(captureAndRecordError).toHaveBeenCalledWith(paymentId, mockRequest.trackingNumber);
     });
 
     it('should reject a tracking number longer than 50 characters', async () => {
@@ -473,11 +476,11 @@ describe('paymentsRoute', () => {
       });
 
       expect(response.statusCode).toBe(400);
-      expect(handleCapturePayment).not.toHaveBeenCalled();
+      expect(captureAndRecordError).not.toHaveBeenCalled();
     });
 
     it('should pass the easyCredit capture error on instead of a 204', async () => {
-      (handleCapturePayment as jest.Mock).mockRejectedValue(
+      (captureAndRecordError as jest.Mock).mockRejectedValue(
         new Errorx({ code: 'Booking not allowed', message: 'Booking not allowed', httpErrorStatus: 409 }) as never,
       );
 
@@ -497,7 +500,7 @@ describe('paymentsRoute', () => {
     });
 
     it('should answer 400 with the reason of a failed capture booking', async () => {
-      (handleCapturePayment as jest.Mock).mockRejectedValue(
+      (captureAndRecordError as jest.Mock).mockRejectedValue(
         new Errorx({
           code: 'CaptureBookingFailed',
           message: 'Capture failed',
@@ -521,7 +524,7 @@ describe('paymentsRoute', () => {
 
     it('should keep the numeric code of a commercetools 404', async () => {
       // The commercetools SDK reports the status as code, so no response schema may coerce it to a string.
-      (handleCapturePayment as jest.Mock).mockRejectedValue(
+      (captureAndRecordError as jest.Mock).mockRejectedValue(
         new Errorx({ code: 404 as unknown as string, message: 'Payment not found', httpErrorStatus: 404 }) as never,
       );
 
@@ -550,7 +553,7 @@ describe('paymentsRoute', () => {
     });
 
     it.each([
-      ['capture', { trackingNumber: 'track-1' }, handleCapturePayment],
+      ['capture', { trackingNumber: 'track-1' }, captureAndRecordError],
       ['refund', { amount: 2 }, handleRefundPayment],
     ])(
       'should answer 401 without calling the %s handler when the token lacks the scopes',

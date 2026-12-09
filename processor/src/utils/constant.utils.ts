@@ -80,3 +80,14 @@ export const EASYCREDIT_AUTHORIZATION_POLL_INTERVAL_MS = 2000;
 export const EASYCREDIT_AUTHORIZATION_TIMEOUT_MS = 30000;
 
 export const EASYCREDIT_CALLBACK_LOOKUP_TIMEOUT_MS = 5000;
+
+export const ORDER_SHIPPED_EXTENSION_KEY = 'easycredit-order-shipped-capture';
+
+export const ORDER_SHIPPED_EXTENSION_PATH = 'extensions/order-shipped';
+
+export const ORDER_SHIPPED_EXTENSION_TIMEOUT_MS = 10000;
+
+// Below the extension timeout, so commercetools gets an answer before it gives up on the order update.
+export const ORDER_SHIPPED_CAPTURE_BUDGET_MS = 7000;
+
+export const EASYCREDIT_CAPTURE_ERROR_FIELD = 'easyCreditCaptureError';
