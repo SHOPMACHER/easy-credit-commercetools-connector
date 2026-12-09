@@ -26,7 +26,7 @@ You set these values in commercetools Connect when you deploy the connector. To 
 | CTP_CLIENT_ID | CommerceTools Composable Commerce client ID. |
 | CTP_CLIENT_SECRET | CommerceTools Composable Commerce client secret. |
 | CTP_PROJECT_KEY | CommerceTools Composable Commerce project key. |
-| CTP_SCOPES | Scopes of the connector API client, separated by spaces. The value must include `view_api_clients manage_orders manage_payments view_types manage_types view_sessions introspect_oauth_tokens manage_checkout_payment_intents`. If you set an `*_EXCLUDED_PRODUCT_TYPES` variable, add `view_product_types`. This is not the API client of your frontend (BFF). See [Configuration](../docs/CommercetoolsFrontendIntegration.md#configuration). |
+| CTP_SCOPES | Scopes of the connector API client, separated by spaces. The value must include `view_api_clients manage_orders manage_payments view_types manage_types view_sessions introspect_oauth_tokens manage_checkout_payment_intents`. If you set an `*_EXCLUDED_PRODUCT_TYPES` variable, add `view_product_types`. If `CAPTURE_TRIGGER` is `CT_SHIPMENT_STATE`, add `manage_extensions`. This is not the API client of your frontend (BFF). See [Configuration](../docs/CommercetoolsFrontendIntegration.md#configuration). |
 | CTP_REGION | CommerceTools Composable Commerce API region, for example `europe-west1.gcp` (default). |
 | CTP_API_URL | commercetools API URL, for example `https://api.{region}.commercetools.com`. |
 | CTP_AUTH_URL | The CommerceTools Composable Commerce Authentication endpoint, for example `https://auth.{region}.commercetools.com`. The connector uses it to initialize the CommerceTools Payment SDK. The Payment SDK then secures the connector endpoints that need a CommerceTools access token. |
@@ -42,7 +42,9 @@ You set these values in commercetools Connect when you deploy the connector. To 
 | BILL_PAYMENT_MIN_AMOUNT, BILL_PAYMENT_MAX_AMOUNT | The same for pay by invoice. |
 | WEBSHOP_CACHE_TTL | Seconds (0 to 3600, default 300) to cache the easyCredit webshop configuration (activation status and order value limits per payment type) and the product type lookup of the `*_EXCLUDED_PRODUCT_TYPES` lists. |
 | TRANSACTION_CUSTOM_TYPE_KEY | Key of the custom type for transaction resources (default `easy-credit-technical-transaction-id`). To share a custom type with other connectors, use an existing key. The post-deploy script adds the missing fields. |
+| PAYMENT_CUSTOM_TYPE_KEY | Key of the custom type for payment resources (default `easy-credit-payment`). Express payments use it for their flags, and it holds `easyCreditCaptureError` after a failed capture. The post-deploy script creates the type or adds missing fields. Set an existing key to share the type with other connectors. |
 | REDIRECT_ALLOWED_HOSTS | Optional comma-separated host names the shop's redirect links may point to, for example `shop.example.com,www.shop.example.com`. When set, Create Payment and Create Express Payment return `400 InvalidField` for any other link. Without it, any link is accepted for the regular checkout. Recommended for production. See [Redirect links](../docs/CreatePayment.md#redirect-links). |
+| CAPTURE_TRIGGER | `API` (default) or `CT_SHIPMENT_STATE`. With `CT_SHIPMENT_STATE`, the connector also captures the payment when the order's `shipmentState` changes to `Shipped`. Needs the `manage_extensions` scope. After a switch back to `API`, keep the scope for one deploy so the extension is deleted. See [Capture on shipment state](../docs/CapturePayment.md#capture-on-shipment-state). |
 
 For the full rules on the payment types, the excluded items, the format of the lists and the cache, see [Get payment method](../docs/GetPaymentMethod.md#payment-type-availability).
 

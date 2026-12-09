@@ -1,15 +1,22 @@
-async function preUndeploy() {
-  // TODO: Implement pre undeploy scripts if any
+import 'dotenv/config';
+import { deleteOrderShippedExtension } from '../commercetools/extension.commercetools';
+
+// Otherwise commercetools keeps calling a removed URL and every Shipped update fails.
+export async function preUndeploy() {
+  await deleteOrderShippedExtension();
 }
 
-async function run() {
+export async function runPreUndeployScripts() {
   try {
     await preUndeploy();
   } catch (error) {
     if (error instanceof Error) {
-      process.stderr.write(`Post-undeploy failed: ${error.message}\n`);
+      process.stderr.write(`Pre-undeploy failed: ${error.message}\n`);
     }
     process.exitCode = 1;
   }
 }
-run();
+
+if (require.main === module) {
+  runPreUndeployScripts();
+}

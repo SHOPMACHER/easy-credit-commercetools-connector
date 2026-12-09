@@ -21,7 +21,6 @@ import {
 } from '../dtos/payments/authorizePayment.dto';
 import {
   handleAuthorizeECPayment,
-  handleCapturePayment,
   handleCreateExpressPayment,
   handleCreatePayment,
   handleExpressPaymentMethod,
@@ -30,6 +29,7 @@ import {
   handlePaymentMethod,
   handleRefundPayment,
 } from '../services/payment.service';
+import { captureAndRecordError } from '../services/captureError.service';
 import {
   GetPaymentParamsSchema,
   GetPaymentResponseSchema,
@@ -262,7 +262,7 @@ export const paymentsRoute = async (fastify: FastifyInstance, opts: FastifyPlugi
       const { paymentId } = request.params;
       const { trackingNumber } = request.body;
 
-      await handleCapturePayment(paymentId, trackingNumber);
+      await captureAndRecordError(paymentId, trackingNumber);
 
       reply.code(204).send();
     },
