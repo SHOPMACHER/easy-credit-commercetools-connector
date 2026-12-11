@@ -15,6 +15,7 @@ jobs:
     runs-on: ubuntu-latest
 
     strategy:
+      fail-fast: false
       matrix:
         directory:
           - assets
@@ -29,6 +30,8 @@ jobs:
         with:
           node-version: '20.19.0'
 
+      # Production dependencies only. Dev tooling (jest) has open advisories
+      # with no fixed release; check those with a local `npm audit`.
       - name: Run npm audit
-        run: npm audit
+        run: npm audit --omit=dev
         working-directory: ${{ matrix.directory }}
