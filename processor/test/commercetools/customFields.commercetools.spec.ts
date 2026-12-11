@@ -7,6 +7,7 @@ import { createApiRoot } from '../../src/client/create.client';
 import {
   EASYCREDIT_ADDRESS_HASH_FIELD,
   EASYCREDIT_AUTHORIZATION_SENT_FIELD,
+  EASYCREDIT_CAPTURE_ERROR_FIELD,
   EASYCREDIT_CART_FROZEN_FIELD,
   EASYCREDIT_EXPRESS_FIELD,
   EASYCREDIT_EXPRESS_PLACEHOLDER_FIELD,
@@ -323,6 +324,16 @@ describe('createOrUpdatePaymentCustomType', () => {
     type: { name: 'String' },
   };
 
+  const captureErrorFieldDefinition = {
+    name: EASYCREDIT_CAPTURE_ERROR_FIELD,
+    label: {
+      en: 'EasyCredit Capture Error',
+      de: 'EasyCredit Capture-Fehler',
+    },
+    required: false,
+    type: { name: 'String' },
+  };
+
   const mockExistingType = (resourceTypeIds: string[], fieldNames: string[]) =>
     mockTypesGet.mockReturnValue({
       execute: jest.fn().mockResolvedValue({
@@ -370,7 +381,12 @@ describe('createOrUpdatePaymentCustomType', () => {
           de: 'Custom type for payment resources',
         },
         resourceTypeIds: ['payment'],
-        fieldDefinitions: [expressFieldDefinition, placeholderFieldDefinition, shippingMethodFieldDefinition],
+        fieldDefinitions: [
+          expressFieldDefinition,
+          placeholderFieldDefinition,
+          shippingMethodFieldDefinition,
+          captureErrorFieldDefinition,
+        ],
       },
     });
   });
@@ -387,6 +403,7 @@ describe('createOrUpdatePaymentCustomType', () => {
           { action: 'addFieldDefinition', fieldDefinition: expressFieldDefinition },
           { action: 'addFieldDefinition', fieldDefinition: placeholderFieldDefinition },
           { action: 'addFieldDefinition', fieldDefinition: shippingMethodFieldDefinition },
+          { action: 'addFieldDefinition', fieldDefinition: captureErrorFieldDefinition },
         ],
       },
     });
@@ -404,15 +421,37 @@ describe('createOrUpdatePaymentCustomType', () => {
         actions: [
           { action: 'addFieldDefinition', fieldDefinition: placeholderFieldDefinition },
           { action: 'addFieldDefinition', fieldDefinition: shippingMethodFieldDefinition },
+          { action: 'addFieldDefinition', fieldDefinition: captureErrorFieldDefinition },
         ],
       },
     });
   });
 
-  it('should leave a payment type alone that already has the express fields', async () => {
+  it('should add only the capture error field to a type that has the express fields', async () => {
     mockExistingType(
       ['payment'],
       [EASYCREDIT_EXPRESS_FIELD, EASYCREDIT_EXPRESS_PLACEHOLDER_FIELD, EASYCREDIT_EXPRESS_SHIPPING_METHOD_FIELD],
+    );
+
+    await createOrUpdatePaymentCustomType(PAYMENT_TYPE_KEY);
+
+    expect(mockWithKeyPost).toHaveBeenCalledWith({
+      body: {
+        version: 5,
+        actions: [{ action: 'addFieldDefinition', fieldDefinition: captureErrorFieldDefinition }],
+      },
+    });
+  });
+
+  it('should leave a payment type alone that already has all fields', async () => {
+    mockExistingType(
+      ['payment'],
+      [
+        EASYCREDIT_EXPRESS_FIELD,
+        EASYCREDIT_EXPRESS_PLACEHOLDER_FIELD,
+        EASYCREDIT_EXPRESS_SHIPPING_METHOD_FIELD,
+        EASYCREDIT_CAPTURE_ERROR_FIELD,
+      ],
     );
 
     await createOrUpdatePaymentCustomType(PAYMENT_TYPE_KEY);
@@ -478,6 +517,12 @@ describe('isPaymentCustomTypeReady', () => {
 
     await expect(isPaymentCustomTypeReady('late-type')).resolves.toBe(true);
     expect(mockTypesGet).toHaveBeenCalledTimes(2);
+  });
+
+  it('should be ready without the capture error field, so express works before a redeploy', async () => {
+    mockTypes([completeType]);
+
+    await expect(isPaymentCustomTypeReady('type-without-capture-error')).resolves.toBe(true);
   });
 
   it('should cache a ready type', async () => {

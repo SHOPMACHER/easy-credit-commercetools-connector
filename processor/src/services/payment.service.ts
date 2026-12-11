@@ -14,7 +14,6 @@ import {
   CTCartState,
   CTTransactionState,
   CTTransactionType,
-  ECBooking,
   ECGetMerchantTransactionResponse,
   ECGetPaymentResponse,
   ECRefundPayload,
@@ -105,6 +104,7 @@ import {
 } from '../utils/constant.utils';
 import { getPaymentTypesAvailability } from './webshop.service';
 import { settleOpenRefunds } from './easycreditNotification.service';
+import { captureBookingFailedError } from '../utils/captureError.utils';
 import { getPaymentTypeExclusion } from './paymentTypeRestriction.service';
 import { getCustomerRelationship } from './customerRelationship.service';
 
@@ -2541,18 +2541,6 @@ const sendCapture = async (
     throw error;
   }
 };
-
-// Like easyCredit's Shopware plugin, no capture is sent after a failed one: its 409 cannot tell a refusal from a
-// duplicate. That 409 is verified only for an expired transaction.
-const captureBookingFailedError = (booking: ECBooking): Errorx =>
-  new Errorx({
-    code: 'CaptureBookingFailed',
-    message:
-      'easyCredit failed the capture of this payment, so no further capture is sent. ' +
-      'Check the transaction in the easyCredit merchant portal.',
-    httpErrorStatus: 400,
-    ...(booking.message?.messageEN && { fields: { reason: booking.message.messageEN } }),
-  });
 
 // Completes a Pending Charge from the easyCredit bookings, as its notification may never come.
 const settlePendingCharge = async (

@@ -3,6 +3,7 @@ import { createApiRoot } from '../client/create.client';
 import {
   EASYCREDIT_ADDRESS_HASH_FIELD,
   EASYCREDIT_AUTHORIZATION_SENT_FIELD,
+  EASYCREDIT_CAPTURE_ERROR_FIELD,
   EASYCREDIT_CART_FROZEN_FIELD,
   EASYCREDIT_EXPRESS_FIELD,
   EASYCREDIT_EXPRESS_PLACEHOLDER_FIELD,
@@ -81,7 +82,7 @@ const TRANSACTION_FIELD_DEFINITIONS: FieldDefinition[] = [
   },
 ];
 
-const PAYMENT_FIELD_DEFINITIONS: FieldDefinition[] = [
+const EXPRESS_FIELD_DEFINITIONS: FieldDefinition[] = [
   {
     name: EASYCREDIT_EXPRESS_FIELD,
     label: {
@@ -109,6 +110,21 @@ const PAYMENT_FIELD_DEFINITIONS: FieldDefinition[] = [
     label: {
       en: 'EasyCredit Express Shipping Method',
       de: 'EasyCredit Express Versandart',
+    },
+    required: false,
+    type: {
+      name: 'String',
+    },
+  },
+];
+
+const PAYMENT_FIELD_DEFINITIONS: FieldDefinition[] = [
+  ...EXPRESS_FIELD_DEFINITIONS,
+  {
+    name: EASYCREDIT_CAPTURE_ERROR_FIELD,
+    label: {
+      en: 'EasyCredit Capture Error',
+      de: 'EasyCredit Capture-Fehler',
     },
     required: false,
     type: {
@@ -226,10 +242,11 @@ export async function isPaymentCustomTypeReady(typeKey: string): Promise<boolean
     .execute();
 
   const type = types[0];
+  // Express needs only its own fields, so a type without the capture error field does not block it before a redeploy.
   const ready =
     !!type &&
     type.resourceTypeIds.includes('payment') &&
-    PAYMENT_FIELD_DEFINITIONS.every(({ name }) => type.fieldDefinitions.some((field) => field.name === name));
+    EXPRESS_FIELD_DEFINITIONS.every(({ name }) => type.fieldDefinitions.some((field) => field.name === name));
 
   if (ready) {
     readyPaymentCustomTypeKeys.add(typeKey);

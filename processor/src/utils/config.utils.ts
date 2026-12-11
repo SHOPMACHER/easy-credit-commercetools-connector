@@ -1,4 +1,4 @@
-import { ConnectorEnvVars, ExpressButtonVisibility, WidgetVisibility } from '../types/index.types';
+import { CaptureTrigger, ConnectorEnvVars, ExpressButtonVisibility, WidgetVisibility } from '../types/index.types';
 import { ECTransactionPaymentType } from '../types/payment.types';
 import envValidators from '../validators/env.validators';
 import { getValidateMessages } from '../validators/helpers.validators';
@@ -57,6 +57,7 @@ export const readConfiguration = () => {
       installmentPaymentMaxAmount: process.env.INSTALLMENT_PAYMENT_MAX_AMOUNT,
       billPaymentMinAmount: process.env.BILL_PAYMENT_MIN_AMOUNT,
       billPaymentMaxAmount: process.env.BILL_PAYMENT_MAX_AMOUNT,
+      captureTrigger: withDefault(process.env.CAPTURE_TRIGGER, 'API') as CaptureTrigger,
     },
   };
 
@@ -141,3 +142,6 @@ export const getPaymentTypeConfig = (
         excludedCustomLineItems: easyCredit.installmentPaymentExcludedCustomLineItems ?? [],
         ...parseAmountLimits(easyCredit.installmentPaymentMinAmount, easyCredit.installmentPaymentMaxAmount),
       };
+
+export const isShipmentStateCaptureEnabled = (): boolean =>
+  readConfiguration().easyCredit.captureTrigger === 'CT_SHIPMENT_STATE';
