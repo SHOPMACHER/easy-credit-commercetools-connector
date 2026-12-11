@@ -553,7 +553,7 @@ describe('paymentsRoute', () => {
       ['capture', { trackingNumber: 'track-1' }, handleCapturePayment],
       ['refund', { amount: 2 }, handleRefundPayment],
     ])(
-      'should answer 401 without calling the %s handler when the token lacks the scopes',
+      'should answer 403 without calling the %s handler when the token lacks the scopes',
       async (path, payload, handler) => {
         mockAuthorize.mockRejectedValueOnce(
           new ErrorAuthErrorResponse('Not authorized', {
@@ -568,8 +568,8 @@ describe('paymentsRoute', () => {
           headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
         });
 
-        expect(response.statusCode).toBe(401);
-        expect(response.json()).toMatchObject({ errors: [expect.objectContaining({ code: 'invalid_token' })] });
+        expect(response.statusCode).toBe(403);
+        expect(response.json()).toMatchObject({ errors: [expect.objectContaining({ code: 'insufficient_scope' })] });
         expect(handler).not.toHaveBeenCalled();
       },
     );

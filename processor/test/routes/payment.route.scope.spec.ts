@@ -69,16 +69,16 @@ describe('scope check on capture and refund with the SDK hooks', () => {
       },
     );
 
-    it('answers 401 with the accepted scopes without calling the handler for a token without them', async () => {
+    it('answers 403 insufficient_scope with the accepted scopes without calling the handler for a token without them', async () => {
       grantedScope = 'view_orders:project-1 manage_sessions:project-1';
 
       const response = await send(path, payload);
 
-      expect(response.statusCode).toBe(401);
+      expect(response.statusCode).toBe(403);
       expect(response.json()).toMatchObject({
         errors: [
           expect.objectContaining({
-            code: 'invalid_token',
+            code: 'insufficient_scope',
             fields: { validAuthorities: ['manage_payments', 'manage_checkout_payment_intents', 'manage_project'] },
           }),
         ],
