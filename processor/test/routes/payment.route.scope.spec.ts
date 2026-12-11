@@ -4,9 +4,11 @@ import { paymentSDK } from '../../src/payment-sdk';
 import { paymentsRoute } from '../../src/routes/payment.route';
 import { requestContextPlugin } from '../../src/libs/fastify/context/context';
 import { errorHandler } from '../../src/libs/fastify/error-handler';
-import { handleCapturePayment, handleRefundPayment } from '../../src/services/payment.service';
+import { handleRefundPayment } from '../../src/services/payment.service';
+import { captureAndRecordError } from '../../src/services/captureError.service';
 
 jest.mock('../../src/services/payment.service');
+jest.mock('../../src/services/captureError.service');
 
 // The real SDK hooks: only the commercetools token introspection behind fetch is faked.
 let grantedScope: string;
@@ -39,9 +41,9 @@ describe('scope check on capture and refund with the SDK hooks', () => {
   });
 
   beforeEach(() => {
-    jest.mocked(handleCapturePayment).mockClear();
+    jest.mocked(captureAndRecordError).mockClear();
     jest.mocked(handleRefundPayment).mockClear();
-    jest.mocked(handleCapturePayment).mockResolvedValue(undefined);
+    jest.mocked(captureAndRecordError).mockResolvedValue(undefined);
     jest.mocked(handleRefundPayment).mockResolvedValue({ id: 'payment123' } as never);
   });
 
@@ -54,7 +56,7 @@ describe('scope check on capture and refund with the SDK hooks', () => {
     });
 
   describe.each([
-    ['capture', { trackingNumber: 'track-1' }, handleCapturePayment, 204],
+    ['capture', { trackingNumber: 'track-1' }, captureAndRecordError, 204],
     ['refund', { amount: 2 }, handleRefundPayment, 202],
   ])('%s', (path, payload, handler, status) => {
     it.each(['manage_payments', 'manage_checkout_payment_intents', 'manage_project'])(

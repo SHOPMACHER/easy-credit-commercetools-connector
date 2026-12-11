@@ -19,6 +19,7 @@ import { CTTransactionState, CTTransactionType } from '../../src/types/payment.t
 import { mapPendingChargeTransaction, mapUpdateActionForRefunds } from '../../src/utils/map.utils';
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { Errorx } from '@commercetools/connect-payments-sdk';
+import { recordLateCaptureFailure } from '../../src/services/captureErrorField.service';
 
 jest.mock('../../src/commercetools/cart.commercetools');
 jest.mock('../../src/commercetools/payment.commercetools');
@@ -37,6 +38,7 @@ jest.mock('../../src/validators/payment.validators', () => ({
   validateECTransactionId: jest.fn(),
 }));
 jest.mock('../../src/utils/map.utils');
+jest.mock('../../src/services/captureErrorField.service');
 jest.mock('../../src/utils/config.utils', () => ({
   getPaymentTypeConfig:
     jest.requireActual<typeof import('../../src/utils/config.utils')>('../../src/utils/config.utils')
@@ -544,6 +546,10 @@ describe.each(['INSTALLMENT_PAYMENT', 'BILL_PAYMENT'])('capture notification res
       'EasyCredit capture failed, CommerceTools transaction state updated to Failure.',
       { transactionId: 'capture-transaction1', paymentId: 'payment123', reason: 'Capture not possible' },
     );
+    expect(recordLateCaptureFailure).toHaveBeenCalledWith(
+      'payment123',
+      expect.objectContaining({ code: 'CaptureBookingFailed', fields: { reason: 'Capture not possible' } }),
+    );
   });
 
   it('sets the pending Charge to Success for a DONE booking next to a FAILED one', async () => {
@@ -552,6 +558,7 @@ describe.each(['INSTALLMENT_PAYMENT', 'BILL_PAYMENT'])('capture notification res
     expect(updatePayment).toHaveBeenCalledWith(payment, [
       { action: 'changeTransactionState', transactionId: 'capture-transaction1', state: CTTransactionState.Success },
     ]);
+    expect(recordLateCaptureFailure).not.toHaveBeenCalled();
   });
 
   it('adds the Charge from the Authorization for a DONE booking without pending Charge', async () => {
@@ -606,6 +613,7 @@ describe.each(['INSTALLMENT_PAYMENT', 'BILL_PAYMENT'])('capture notification res
       'Failed EasyCredit capture without pending capture transaction, nothing to update.',
       { paymentId: 'payment123' },
     );
+    expect(recordLateCaptureFailure).not.toHaveBeenCalled();
   });
 });
 

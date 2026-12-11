@@ -10,35 +10,35 @@
 
 ![commercetools logo](https://unpkg.com/@commercetools-frontend/assets/logos/commercetools_primary-logo_horizontal_RGB.png)
 
-easyCredit-Ratenkauf: Use the easiest installment purchase in Germany now.
+This connector adds the easyCredit payment methods to a commercetools shop in Germany.
 
-Our credo of simple, fair and secure applies to installment purchase customers and to retailers. The fast, simple and seamless process has an immediate online credit check. You can integrate it securely into your online store. We cover the loss risk, and you can receive your payment after only three days.
+easyCredit-Ratenkauf is an installment payment. easyCredit checks the credit of the shopper online and immediately. easyCredit carries the risk of payment default. You can receive your payment after three days.
 
-You can rely on our many years of experience in liquidity management and on the proven high level of customer satisfaction with easyCredit.
+easyCredit has many years of experience in liquidity management, and its customers are highly satisfied.
 
-The connector also supports easyCredit-Rechnung (pay by invoice). This is a second payment method for physical goods, with its own checkout widget.
+The connector also supports easyCredit-Rechnung (pay by invoice). This is a second payment method for physical goods, with its own checkout component.
 
 ## Advantages for the merchant
 
-- **Simple** - The plugin is easy to integrate.
+- **Simple** - The connector is easy to integrate.
 
 - **Fair** - The pricing model is simple and transparent.
 
 - **Secure** - Maximum protection of payment data is the top priority.
 
-## Advantages for the end customer
+## Advantages for the shopper
 
-- **Immediate** - The credit decision is immediate in the payment process. Conveniently, no PostIdent procedure is necessary.
+- **Immediate** - The credit decision is immediate in the payment process. No PostIdent procedure is necessary.
 
 - **Fair** - The installment price is clear, with no hidden costs or fees.
 
-- **Flexible** - The installment purchase customer can repay early and can take payment breaks.
+- **Flexible** - The shopper can repay early and can take payment breaks.
 
 ## Product details
 
-- **Purchase amounts**: easyCredit defines them for each webshop. You cannot configure them in the connector. Without a fresh easyCredit webshop configuration, the connector offers no easyCredit payment method.
+- **Purchase amounts**: easyCredit defines them for each webshop. In the connector, you can only narrow them for each payment type, see [Merchant amount limits](./docs/GetPaymentMethod.md#merchant-amount-limits). Without a fresh easyCredit webshop configuration, the connector offers no easyCredit payment method.
 
-- **Terms**: 2 to 60 months, freely selectable by the customer.
+- **Terms**: 2 to 60 months. The shopper selects the term freely.
 
 - **Where to use it**: in German online stores
 
@@ -46,7 +46,7 @@ The connector also supports easyCredit-Rechnung (pay by invoice). This is a seco
 
 ### Installment payment
 
-Installment payment is on by default. The connector offers it if easyCredit has activated it for the webshop. To offer pay by invoice only, set `INSTALLMENT_PAYMENT_ENABLED=0`. You can exclude product types and custom line items from installment payment and narrow its order value limits. If the connector cannot reach easyCredit, it offers no easyCredit payment method. For the settings, see [Configure processor settings](./processor/README.md#configure-processor-settings) and [Payment type availability](./docs/GetPaymentMethod.md#payment-type-availability).
+Installment payment is on by default. If easyCredit has activated installment payment for the webshop, the connector offers it. To offer pay by invoice only, set `INSTALLMENT_PAYMENT_ENABLED=0`. You can exclude product types and custom line items from installment payment and narrow its order value limits. If the connector cannot reach easyCredit, it offers no easyCredit payment method. For the settings, see [Configure processor settings](./processor/README.md#configure-processor-settings) and [Payment type availability](./docs/GetPaymentMethod.md#payment-type-availability).
 
 - [Create payments](/docs/CreatePayment.md)
 - [Authorize payments](/docs/AuthorizePayment.md)
@@ -55,22 +55,34 @@ Installment payment is on by default. The connector offers it if easyCredit has 
 
 ### Pay by invoice (easyCredit-Rechnung)
 
-The checkout offers pay by invoice as a separate payment method. It has its own label and checkout widget. The backend creates and authorizes transactions with `paymentType: BILL_PAYMENT`. To use it, set `BILL_PAYMENT_ENABLED=1`, and make sure that easyCredit activates pay by invoice for the webshop. Pay by invoice is only for physical goods. You can exclude product types and custom line items from pay by invoice and narrow its order value limits. For the settings, see [Configure processor settings](./processor/README.md#configure-processor-settings).
+The checkout offers pay by invoice as a separate payment method. It has its own label and checkout widget. The backend creates and authorizes transactions with `paymentType: BILL_PAYMENT`. To use pay by invoice, set `BILL_PAYMENT_ENABLED=1`. Make sure that easyCredit activates pay by invoice for the webshop. Pay by invoice is only for physical goods.
 
-For more information, see the [web components integration guide](./docs/WebComponents.md#pay-by-invoice-as-a-separate-payment-method) and [Create payments](/docs/CreatePayment.md).
+You can exclude product types and custom line items from pay by invoice and narrow its order value limits. For the settings, see [Configure processor settings](./processor/README.md#configure-processor-settings).
+
+For the component, see [Pay by invoice as a separate payment method](./docs/WebComponents.md#pay-by-invoice-as-a-separate-payment-method). For the API, see [Create payments](/docs/CreatePayment.md).
 
 ### Express checkout
 
-The shopper starts easyCredit from the product page or the cart and enters customer data and address on the easyCredit payment page. The backend creates the transaction for the cart of the session without customer and addresses, for both payment methods, and takes over customer data and address on the express return. Existing deployments need a redeploy so the post-deploy script creates the payment custom type.
+The shopper starts easyCredit from the product page or the cart. The shopper enters customer data and address on the easyCredit page. The connector copies this data to the cart.
 
-- [Create express payments](/docs/CreateExpressPayment.md)
-- [Express return](/docs/ExpressReturn.md)
-- [Express button component](/docs/WebComponents.md#express-button-component). To show it, set `EXPRESS_BUTTON_ENABLED=1`. `EXPRESS_BUTTON_VISIBILITY` selects `PDP_AND_CART` (default), `PDP` or `CART`. See [Configure processor settings](./processor/README.md#configure-processor-settings).
+Both payment methods work with express. Your shop authorizes the payment and creates the order as in the regular checkout. For the integration, follow [Express checkout](./docs/CommercetoolsFrontendIntegration.md#express-checkout) in the integration guide. For an existing deployment, first follow [Upgrade to 1.2.0](./CHANGELOG.md#upgrade-to-120).
+
+- **Button:** `createExpressButtonBuilder()` of the enabler renders `<easycredit-express-button>`. On the product page, your `prepareCart` empties the cart, adds the product with quantity 1 and returns the checkout session ID. See [Express button component](./docs/WebComponents.md#express-button-component).
+- **Settings:** Set `EXPRESS_BUTTON_ENABLED` and `EXPRESS_BUTTON_VISIBILITY` as the last step of the integration, see [Configure processor settings](./processor/README.md#configure-processor-settings).
+- **Return:** on the page behind `urlSuccess`, call `POST /payments/express/{paymentId}/return` before you show the summary. See [Express Return](./docs/ExpressReturn.md).
+- **Authorize errors:** express payments have their own authorize errors. See [Authorize and create the order](./docs/CommercetoolsFrontendIntegration.md#authorize-and-create-the-order).
+
+### Widget, limits and cart checks
+
+- **Widget visibility per page.** `WIDGET_VISIBILITY` shows the widget on the product page, in the cart or on both. See [Placement](./docs/WebComponents.md#placement).
+- **Merchant amount limits.** `*_MIN_AMOUNT` and `*_MAX_AMOUNT` narrow the easyCredit order value limits for each payment type. See [Merchant amount limits](./docs/GetPaymentMethod.md#merchant-amount-limits).
+- **Cart freeze at authorization.** The shopper can change the cart while the easyCredit page is open. Authorization freezes the cart and checks the cart again. If the cart changed, authorization fails and the shopper starts the payment again. See [Cart freeze](./docs/CreatePayment.md#cart-freeze).
+- **Address check at authorization.** If the billing or shipping address changed after Create Payment, a regular payment fails at authorization with `400 AddressChangedAfterApproval`. See [Authorize Payment](./docs/AuthorizePayment.md#workflow).
 
 ## Prerequisite
 
 1. A commercetools Composable Commerce project.
-2. Access to the commercetools Session API. The connector uses checkout sessions. commercetools Checkout does not need to be enabled, and the key of a Checkout application is optional. See [Checkout application](./docs/CommercetoolsFrontendIntegration.md#checkout-application).
+2. Access to the commercetools Session API. The connector uses checkout sessions. You do not need to enable commercetools Checkout. The key of a Checkout application is optional. See [Checkout application](./docs/CommercetoolsFrontendIntegration.md#checkout-application).
 3. An [easyCredit partner account](https://www.easycredit.de/) with a webshop ID and an API password. easyCredit must activate the payment methods that you offer.
 
 The [commercetools Frontend integration guide](./docs/CommercetoolsFrontendIntegration.md#configuration) gives the configuration steps for the connector and for your frontend.
@@ -79,39 +91,43 @@ The [commercetools Frontend integration guide](./docs/CommercetoolsFrontendInteg
 
 Deploy the connector with commercetools Connect. To manage connectors in the Merchant Center, you must be a member of the Administrators team of the organization. Open the Connect marketplace: click the profile icon, select **Manage organizations & teams**, select the organization and click the **Connect** tab. See [Connect in the Merchant Center](https://docs.commercetools.com/merchant-center/connect).
 
-You can install the connector in two ways:
+This section covers the installation in commercetools Connect. Do these steps in this order:
 
-- **Public connector from the Connect marketplace.** The marketplace lists the connector as **EasyCredit Connector**. Install it, see [Install a Public Connector](https://docs.commercetools.com/merchant-center/connect#install-a-public-connector). Use release `1.1.0` or later. After the installation, read the deployment with [Get Deployment](https://docs.commercetools.com/connect/deployments#get-deployment). `connector.repository.tag` shows the release tag.
-- **Organization connector from this repository.** Use this when you must deploy a specific release tag yourself:
-  1. Create a connector from the repository `https://github.com/SHOPMACHER/easy-credit-commercetools-connector` and the tag of the release, for example `v1.1.0`. In the Merchant Center, see [Create an Organization Connector](https://docs.commercetools.com/merchant-center/connect#create-an-organization-connector). With the Connect API, create a ConnectorStaged with `repository.url` and `repository.tag`, see [Create a ConnectorStaged](https://docs.commercetools.com/connect/getting-started#create-a-connectorstaged).
-  2. Publish the connector. For tests, request the preview. For your production projects, publish it for private use. Certification is necessary only for a listing in the marketplace. See [Publish an Organization Connector](https://docs.commercetools.com/merchant-center/connect#publish-an-organization-connector).
+1. Create the connector API client in your commercetools project. Give it the scopes of `CTP_SCOPES`, see [Configure processor settings](./processor/README.md#configure-processor-settings). Record the client ID and the client secret.
+2. Install the connector in one of the two ways below. During the installation, enter the configuration of the `processor` application. Set `CTP_PROJECT_KEY`, `CTP_CLIENT_ID`, `CTP_CLIENT_SECRET`, `CTP_SCOPES`, `WEBSHOP_ID` and `API_PASSWORD`.
+   - The `CTP_*` URLs have defaults for the region `europe-west1.gcp`.
+   - `CTP_SESSION_URL` and `WIDGET_ENABLED` are also required, but these settings have defaults. If your shop needs no other values, keep the defaults.
+   - For all variables and example values, see the [processor README](./processor/README.md#configure-processor-settings).
+3. Get the URLs of the two applications: `processor` (the processor URL) and `assets` (the asset URL). Read them from `applications[*].url` of [Get Deployment](https://docs.commercetools.com/connect/deployments#get-deployment).
+4. Register the notification URL in the easyCredit merchant portal, see [Notification URL](./docs/CommercetoolsFrontendIntegration.md#notification-url).
+5. Configure your shop, see the [commercetools Frontend integration guide](./docs/CommercetoolsFrontendIntegration.md). For the settings and checks that your shop needs for the two URLs, see [Connector deployment](./docs/CommercetoolsFrontendIntegration.md#connector-deployment) in the guide.
+
+The two ways to install the connector:
+
+- **Public connector from the Connect marketplace.** The marketplace lists the connector as **EasyCredit Connector**. Install the connector, see [Install a Public Connector](https://docs.commercetools.com/merchant-center/connect#install-a-public-connector). Use release `1.2.0` or later. After the installation, read the deployment with [Get Deployment](https://docs.commercetools.com/connect/deployments#get-deployment). `connector.repository.tag` shows the release tag.
+- **Organization connector from this repository.** If you must deploy a specific release tag yourself, use this option:
+  1. Create a connector from the repository `https://github.com/SHOPMACHER/easy-credit-commercetools-connector` and the tag of the release, for example `v1.2.0`. In the Merchant Center, see [Create an Organization Connector](https://docs.commercetools.com/merchant-center/connect#create-an-organization-connector). With the Connect API, create a ConnectorStaged with `repository.url` and `repository.tag`, see [Create a ConnectorStaged](https://docs.commercetools.com/connect/getting-started#create-a-connectorstaged).
+  2. Publish the connector. For tests, request the preview. For your production projects, publish the connector for private use. Certification is necessary only for a listing in the marketplace. See [Publish an Organization Connector](https://docs.commercetools.com/merchant-center/connect#publish-an-organization-connector).
   3. Install the connector, see [Install an Organization Connector](https://docs.commercetools.com/merchant-center/connect#install-an-organization-connector).
 
-Then do these steps:
-
-1. During the installation, enter the configuration of the `processor` application. You must set `CTP_PROJECT_KEY`, `CTP_CLIENT_ID`, `CTP_CLIENT_SECRET`, `CTP_SCOPES`, `WEBSHOP_ID` and `API_PASSWORD`. The `CTP_*` URLs have defaults for the region `europe-west1.gcp`. `CTP_SESSION_URL` and `WIDGET_ENABLED` are also required, but they have defaults. Keep the defaults, unless your shop needs different values. For all variables and example values, see the [processor README](./processor/README.md#configure-processor-settings).
-2. Get the URLs of the two applications: `processor` (the processor URL) and `assets` (the asset URL). Read them from `applications[*].url` of [Get Deployment](https://docs.commercetools.com/connect/deployments#get-deployment). See also [Connector deployment](./docs/CommercetoolsFrontendIntegration.md#connector-deployment).
-3. Register the notification URL in the easyCredit merchant portal, see [Notification URL](./docs/CommercetoolsFrontendIntegration.md#notification-url).
-4. Configure your shop, see the [commercetools Frontend integration guide](./docs/CommercetoolsFrontendIntegration.md).
-
-To upgrade, follow the upgrade notes of the new release in the [changelog](./CHANGELOG.md). For an upgrade from 1.0.x, see the [upgrade notes](./CHANGELOG.md#upgrade-notes). They give the order of all steps, also the redeploy.
+To upgrade an existing deployment, see [Upgrading](#upgrading).
 
 To test the API with Postman, Bruno or Insomnia, see the [API collection](./docs/postman/README.md).
 
 ## Integration guide
 
-The [commercetools Frontend integration guide](./docs/CommercetoolsFrontendIntegration.md) shows how to connect a commercetools Frontend project to the connector. It covers the checkout session, the enabler, authorization, order creation, capture and refund.
+The [commercetools Frontend integration guide](./docs/CommercetoolsFrontendIntegration.md) is the entry point for the integration. It shows how to connect a commercetools Frontend project to the connector. The guide covers the checkout session, the enabler, authorization, order creation, capture and refund.
 
-An order can hold more than one easyCredit payment, because cancelled or switched attempts stay as `Failure`. For how to find the payment that the shopper used, see [Find the used payment](./docs/CommercetoolsFrontendIntegration.md#find-the-used-payment).
+An order can hold more than one easyCredit payment, because cancelled or switched attempts stay as `Failure`. To find the payment that the shopper used, see [Find the used payment](./docs/CommercetoolsFrontendIntegration.md#find-the-used-payment).
 
-## Upgrading from 1.0.x
+## Upgrading
 
-For the steps to upgrade, see the [upgrade notes](./CHANGELOG.md#upgrade-notes).
+Follow the upgrade notes of the new release in the [changelog](./CHANGELOG.md). For release 1.2.0, see [Upgrade to 1.2.0](./CHANGELOG.md#upgrade-to-120). The upgrade has two paths, each with one deploy: [From 1.1.0](./CHANGELOG.md#from-110) and [From 1.0.x](./CHANGELOG.md#from-10x). The notes give the order of all steps, including the redeploy.
 
 ## 📐 Architecture Principles
 
 This repository has two standalone modules that interact with commercetools and easyCredit.
-A complete integration needs both modules. For more information, read their README files:
+A complete integration needs both modules. For more information, read the README files of the modules:
 
 - [Assets](/assets/README.md)
 - [Processor](/processor/README.md)
@@ -120,7 +136,7 @@ A complete integration needs both modules. For more information, read their READ
 
 ## 🤝 Contributing
 
-We welcome contributions.
+The maintainers of this repository welcome contributions.
 
 For information on how to contribute to this repository, read these files:
 
@@ -135,7 +151,7 @@ Distributed under the MIT License. See [LICENSE](/LICENSE) for more information.
 
 Do you want to use easyCredit-Ratenkauf?
 
-Contact us at
+Contact easyCredit at
 
 [sales.ratenkauf@easycredit.de](mailto:sales.ratenkauf@easycredit.de)
 

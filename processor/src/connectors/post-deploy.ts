@@ -11,6 +11,9 @@ import {
   createOrUpdatePaymentCustomType,
   createOrUpdateTransactionCustomType,
 } from '../commercetools/customFields.commercetools';
+import { deleteOrderShippedExtension, upsertOrderShippedExtension } from '../commercetools/extension.commercetools';
+import { isShipmentStateCaptureEnabled } from '../utils/config.utils';
+import { buildExtensionUrl, getExtensionSecret } from '../utils/extension.utils';
 
 const CONNECT_APPLICATION_URL_KEY = 'CONNECT_SERVICE_URL';
 
@@ -28,6 +31,12 @@ export async function postDeploy(_properties: Map<string, unknown>) {
   const transactionCustomTypeKey = getTransactionCustomTypeKey();
   await createOrUpdateTransactionCustomType(transactionCustomTypeKey);
   await createOrUpdatePaymentCustomType(getPaymentCustomTypeKey());
+
+  if (isShipmentStateCaptureEnabled()) {
+    await upsertOrderShippedExtension(buildExtensionUrl(applicationUrl), `Bearer ${getExtensionSecret()}`);
+  } else {
+    await deleteOrderShippedExtension();
+  }
 }
 
 export async function runPostDeployScripts() {
