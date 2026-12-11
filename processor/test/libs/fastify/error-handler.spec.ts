@@ -207,4 +207,26 @@ describe('error-handler', () => {
       error_description: 'someMessage',
     });
   });
+
+  test('ErrorAuthErrorResponse of the scope check answers 403 insufficient_scope', async () => {
+    const validAuthorities = ['manage_payments', 'manage_checkout_payment_intents', 'manage_project'];
+
+    fastify.get('/', () => {
+      throw new ErrorAuthErrorResponse('Not authorized', { skipLog: true, fields: { validAuthorities } });
+    });
+
+    const response = await fastify.inject({
+      method: 'GET',
+      url: '/',
+    });
+
+    expect(response.statusCode).toBe(403);
+    expect(response.json()).toStrictEqual({
+      message: 'Not authorized',
+      statusCode: 403,
+      errors: [{ code: 'insufficient_scope', message: 'Not authorized', fields: { validAuthorities } }],
+      error: 'insufficient_scope',
+      error_description: 'Not authorized',
+    });
+  });
 });

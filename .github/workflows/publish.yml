@@ -43,15 +43,21 @@ jobs:
           ACCESS_TOKEN=$(echo $OAUTH_RESPONSE | jq -r '.access_token')
           echo Access token retrieved
           
-          CONNECTOR_DETAILS=$(curl --silent --show-error --location "https://connect.$CTP_REGION.commercetools.com/connectors/drafts/key=$CTP_CONNECTOR_KEY" \
+          CONNECTOR_DETAILS=$(curl --fail-with-body --silent --show-error --location "https://connect.$CTP_REGION.commercetools.com/connectors/drafts/key=$CTP_CONNECTOR_KEY" \
               --header 'Content-Type: application/json' \
               --header "Authorization: Bearer $ACCESS_TOKEN")
 
-          VERSION=$(echo $CONNECTOR_DETAILS | jq -r '.version')
+          VERSION=$(echo "$CONNECTOR_DETAILS" | jq -r '.version')
+          # A connector linked through the Merchant Center GitHub integration rejects any
+          # change of the repository URL, so send back the stored URL and change only the tag.
+          REPO_URL=$(echo "$CONNECTOR_DETAILS" | jq -r '.repository.url')
 
-          echo Updating version $VERSION
-          
-          curl --fail-with-body --silent --location POST "https://connect.$CTP_REGION.commercetools.com/connectors/drafts/key=$CTP_CONNECTOR_KEY" \
+          echo Updating version $VERSION, repository $REPO_URL
+
+          BODY=$(jq -n --argjson version "$VERSION" --arg url "$REPO_URL" --arg tag "$GITHUB_REF_NAME" \
+              '{version: $version, actions: [{action: "setRepository", url: $url, tag: $tag}, {action: "updatePreviewable"}, {action: "publish", certification: false}]}')
+
+          curl --fail-with-body --silent --show-error --location --request POST "https://connect.$CTP_REGION.commercetools.com/connectors/drafts/key=$CTP_CONNECTOR_KEY" \
               --header 'Content-Type: application/json' \
               --header "Authorization: Bearer $ACCESS_TOKEN" \
-              --data-raw "{\"version\": $VERSION, \"actions\": [{\"action\": \"setRepository\",\"url\": \"git@github.com:SHOPMACHER/easy-credit-commercetools-connector.git\",\"tag\": \"$GITHUB_REF_NAME\"},{\"action\": \"updatePreviewable\"},{\"action\":\"publish\",\"certification\": false}]}"
+              --data-raw "$BODY"
