@@ -15,6 +15,7 @@ jobs:
     runs-on: ubuntu-latest
 
     strategy:
+      fail-fast: false
       matrix:
         directory:
           - assets
@@ -22,13 +23,15 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '20.19.0'
 
+      # Production dependencies only. Dev tooling (jest) has open advisories
+      # with no fixed release; check those with a local `npm audit`.
       - name: Run npm audit
-        run: npm audit
+        run: npm audit --omit=dev
         working-directory: ${{ matrix.directory }}
