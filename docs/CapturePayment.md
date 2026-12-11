@@ -1,71 +1,168 @@
 # Capture Payment
 
-For the terms in this document (EC, CT, easyCredit status values, cart freeze), see [Terms](./CommercetoolsFrontendIntegration.md#terms).
+For the terms, see [Terms](./CommercetoolsFrontendIntegration.md#terms). For the error format, see [Error responses](./ErrorResponses.md).
 
-* [Capture EC transaction](#workflow)
-* [Response Format](#success-response-204)
-* [Error Handling](#error-responses)
+* [Overview](#overview)
+* [Request](#request)
+* [Response](#response)
+* [Error responses](#error-responses)
+* [Side effects](#side-effects)
+* [How it works](#how-it-works)
 * [After a failed capture](#after-a-failed-capture)
+* [Capture error field](#capture-error-field)
 * [Capture on shipment state](#capture-on-shipment-state)
+* [Test notes](#test-notes)
 
 ## Overview
-This API captures an EC payment. It uses the CT `paymentId`. It works for `INSTALLMENT_PAYMENT` and `BILL_PAYMENT` payments.
 
-For pay by invoice (`BILL_PAYMENT`), the capture reports the shipment to EC. The customer pays at the earliest 30 days after delivery. Request the capture when the order is shipped. The flow, the EC bookings and the notification are the same as for installment.
+This endpoint captures an easyCredit payment of the type `INSTALLMENT_PAYMENT` or `BILL_PAYMENT`. Call it when you ship the order. The connector adds a `Charge` transaction in state `Pending` and sends the capture to easyCredit. The easyCredit booking notification later sets the `Charge` to `Success` or `Failure`. The call returns `204` and captures a payment only once.
 
-You must capture a payment only through the connector (`POST /payments/:paymentId/capture`). A capture in the EC merchant portal is not supported. The connector reads only capture bookings with `bookingType` `ApiBooking` and `type` `CAPTURE`, so it possibly does not record a portal capture. Then you must add the `Charge` in commercetools by hand, see [After a failed capture](#after-a-failed-capture).
-<br />
+With `CAPTURE_TRIGGER=CT_SHIPMENT_STATE`, the connector also captures the payment when the order changes to `Shipped`. Then the shop does not need to call this endpoint, see [Capture on shipment state](#capture-on-shipment-state).
 
-Behavior changes for existing integrations, installment included, are in the [changelog](../CHANGELOG.md#upgrade-notes).
+For pay by invoice (`BILL_PAYMENT`), the capture reports the shipment to easyCredit. The shopper pays 30 days after delivery at the earliest. The flow, the easyCredit bookings and the notification are the same as for installment.
+
+Capture a payment only through the connector (`POST /payments/{paymentId}/capture`). A capture in the easyCredit merchant portal is not supported. The connector reads only capture bookings with `bookingType` `ApiBooking` and `type` `CAPTURE`, so it can fail to record a portal capture. In this case, you must add the `Charge` in commercetools manually, see [After a failed capture](#after-a-failed-capture).
+
+Behavior changes for existing integrations, installment included, are in the changelog: [1.2.0](../CHANGELOG.md#breaking-changes-in-120) and [1.1.0](../CHANGELOG.md#upgrade-notes).
 
 An order can have more than one easyCredit payment. Capture the payment with a `Success` `Authorization` transaction, see [Find the used payment](./CommercetoolsFrontendIntegration.md#find-the-used-payment).
 
-## Conditions
+| Item | Value |
+| --- | --- |
+| Method and path | `POST /payments/{paymentId}/capture` |
+| Authentication | Access token (`Authorization: Bearer`) with one of the scopes `manage_payments`, `manage_checkout_payment_intents` or `manage_project` |
+| Caller | Back office: your fulfilment system, your order management system or a server job. With `CAPTURE_TRIGGER=CT_SHIPMENT_STATE`, the connector also runs this capture itself, see [Capture on shipment state](#capture-on-shipment-state). |
+| Success | `204 No Content` |
 
-To use this function, these conditions must be true:
+### Conditions
 
-1. You give a valid `paymentId`. It belongs to an existing payment with an `authorized EC transaction` in CommerceTools.
-2. The request has a CommerceTools access token. The token has one of the scopes `manage_payments`, `manage_checkout_payment_intents` or `manage_project`.
-3. The connector captures a payment only once. If the payment has a `Charge` transaction in state `Success`, the request returns `204` and does not capture again. A repeated request (for example, a shipping event that you send twice) is therefore safe. A `Charge` in state `Pending` is handled in workflow step 2.
-4. After EC fails the capture of a payment (a `FAILED` capture booking), the connector sends no more captures.
-   - When the connector reads that booking (workflow step 2), the API returns `400 CaptureBookingFailed` and does not call EC. This applies for every reason that EC gives.
-   - In the EC sandbox, a further capture after a failed capture on an expired transaction got `409 CAPTURE already submitted`. This is the same answer as for a duplicate capture.
-   - The EC API allows only one capture for each transaction, see the [EC merchant API definition](https://partner.easycredit-ratenkauf.de/api/merchant/v3/openapi). The connector does not send a further capture, so the EC answer for other failure reasons does not apply.
-   - See [After a failed capture](#after-a-failed-capture).
+1. You give a valid `paymentId`. It belongs to an existing easyCredit payment.
+2. The payment has an `Authorization` transaction in state `Success` and an `interactionId`.
+3. The request has a commercetools access token. The token has one of the scopes `manage_payments`, `manage_checkout_payment_intents` or `manage_project`.
 <br />
 
-## Workflow
+## Request
 
-1. **Validate and get `payment`**: Use `paymentId` to get the CT `payment` data. If the payment has a `Charge` in state `Success`, the API returns `204` here. It does not read EC.
-2. **Read the EC bookings**: The connector reads the EC transaction with its bookings only if the payment has a `Charge` or open refunds. The first capture of a payment without open refunds does not read it. This is the same as in earlier versions.
-   - If the read is only for open refunds, the capture continues and the refunds stay open.
-   - If the payment has a `Charge` and the read fails, the API returns the error and nothing changes. The read fails if EC answers with an error, EC is not reachable or EC does not answer within 10 seconds.
-   - The connector settles open refunds from these bookings, as described in [Refund Payment](./RefundPayment.md#process).
-   - If the payment has a `Charge` in state `Pending` (for example, because the EC notification did not arrive), the capture booking decides. The request ends here:
-     - `DONE`: the `Charge` becomes `Success` and the API returns `204`.
-     - `FAILED`: the `Charge` becomes `Failure` and the API returns `400 CaptureBookingFailed`.
-     - Still open (`PENDING` or `PROCESSING`): the `Charge` stays `Pending` and the API returns `204`. This is true however old the `Charge` is.
-     - No capture booking: EC did not receive the capture, or EC does not list the booking yet. The connector sends the capture again for the same `Charge` (step 5). There is no time limit. EC takes one capture for each transaction and answers any further capture with `409`. A repeat therefore cannot capture twice.
-     - No `bookings` in the EC response: the `Charge` stays `Pending` and the API returns `204`. EC sends an empty list for a transaction without bookings. This case is therefore not expected.
-   - If the payment has no `Charge` in state `Pending` and the bookings hold a `FAILED` capture booking, the API returns `400 CaptureBookingFailed`. The connector adds no `Charge` and sends nothing to EC.
-   - The connector does not read a payment here without a `Charge` and without open refunds. This is true even if EC holds a `FAILED` capture booking. An example is a capture of an earlier version that added no `Charge`. The connector sends the capture. If EC answers `409` (as it did in the sandbox), the new `Charge` stays `Pending` and the API returns `204`. The next capture request reads the booking, sets the `Charge` to `Failure` and returns `400 CaptureBookingFailed`.
-3. **Check the EC transaction**: The EC `technicalTransactionId` is in the custom field `easyCreditTechnicalTransactionId` of the `Authorization` transaction. The connector uses it to read the EC transaction.
-   - If the status is not `AUTHORIZED`, the API returns `400 TransactionIsNotAuthorized`.
-   - If EC answers this read with an error, is not reachable or does not answer within 10 seconds, the API returns that error (see [Error Responses](#error-responses)).
-   - In all these cases, the connector adds no `Charge` transaction and captures nothing.
-4. **Add a `Charge` transaction**: The connector adds a `Charge` transaction in state `Pending` before it calls EC. An EC notification that arrives early then finds it. If a parallel capture request added its `Charge` first, this request returns `204` and does not capture.
-5. **Capture the EC transaction**: The connector sends a capture request to EC. The request has the CT `paymentId` as `orderId` and the optional `trackingNumber`. It has no amount.
-   - EC accepts it (`202`): the API returns `204` and the `Charge` stays `Pending`.
-   - EC answers `409` because it already has a capture for the transaction (for example, one from a parallel request): the `Charge` stays `Pending` and the API returns `204`. The booking of that capture completes the `Charge` (step 2 or 6).
-   - EC answers with a `5xx` or a `2xx` other than `202`, is not reachable or does not answer within 10 seconds: EC may still have booked the capture, so the `Charge` stays `Pending`.
-     - The API returns the EC status for a `5xx`.
-     - It returns `502` for a `2xx` other than `202` or an unreachable EC.
-     - It returns `504` for a timeout.
-     - Request the capture again later. Step 2 then completes the `Charge` or sends the capture again.
-   - EC rejects it with another `4xx` (`401`, `403` and `429` included): a new `Charge` becomes `Failure` and the API returns the error. A `Charge` whose capture the connector sent again (step 2) stays `Pending`, because its first capture can have reached EC.
-6. **Complete the `Charge`**: EC captures asynchronously. The EC notification sets the `Charge` to `Success` if EC booked the capture. It sets the `Charge` to `Failure` if the booking failed, and writes the error into `easyCreditCaptureError`. With `CAPTURE_TRIGGER=CT_SHIPMENT_STATE`, it also sets the order's `paymentState` to `Failed`. The notification needs the registered notification URL, see [Notification URL](./CommercetoolsFrontendIntegration.md#notification-url).
+```http
+POST https://<processor-url>/payments/{paymentId}/capture
+Authorization: Bearer <access_token>
+Content-Type: application/json
+```
 
-If the request returns an error, the connector also writes it into the payment custom field `easyCreditCaptureError`. A later successful capture clears the field, unless the `Charge` already failed. See [What the merchant sees](#what-the-merchant-sees) for the format.
+| Field | Rule |
+| --- | --- |
+| `trackingNumber` | Optional string with at most 50 characters. The connector sends it to easyCredit. |
+
+The body is required. Send at least `{}`. If the request has no body, the processor returns `500 General` with the header `Content-Type: application/json`, and `400 InvalidJsonInput` without this header.
+
+```json
+{
+    "trackingNumber": "1Z999AA10123456784"
+}
+```
+<br />
+
+## Response
+
+The call returns `204 No Content` without a body. A `204` does not always mean that easyCredit booked the capture. The `Charge` transaction of the payment shows the state:
+
+| `Charge` state | Meaning |
+| --- | --- |
+| `Pending` | easyCredit received the capture or still processes it. The booking notification completes the `Charge`. |
+| `Success` | easyCredit booked the capture. |
+<br />
+
+## Error responses
+
+| Status | Code | Cause | After the call | Shop action |
+| --- | --- | --- | --- | --- |
+| `400` | `InvalidJsonInput` | The body is not valid, for example a `trackingNumber` longer than 50 characters. | No change. | Do not retry. Fix the request. |
+| `400` | `InvalidPaymentMethod` | The payment is not an easyCredit payment (`paymentMethodInfo.paymentInterface` is not `easycredit`). | No change. | Do not retry. Fix the request. |
+| `400` | `InvalidPaymentTransaction` | The payment has no `Authorization` transaction in state `Success` with an `interactionId`. This is true while the authorization is still `Pending`, for example before the authorize callback arrives. | No transaction change. | Wait for the `Success` state. Then call again. |
+| `400` | `TransactionIsNotAuthorized` | The easyCredit transaction is not `AUTHORIZED`. | No transaction change. | Check the transaction in the easyCredit merchant portal. |
+| `404` | `404`, with `ResourceNotFound` in `fields` | No payment exists for `paymentId`. | No change. | Do not retry. Fix the request. |
+| `400` | `CaptureBookingFailed` | easyCredit failed the capture booking. `fields.reason` holds the easyCredit reason in English, if easyCredit sent one. | `Failure` for a `Pending` `Charge`. Otherwise no transaction change. | Do not retry. See [After a failed capture](#after-a-failed-capture). |
+| `409` | `409`, with `ConcurrentModification` in `fields` | Another request changed the payment while the connector added the `Charge`. The connector sent nothing to easyCredit. | No transaction change. | Call again. |
+| easyCredit `4xx` other than `409` | `title` of the easyCredit response, or `CaptureFailed` | easyCredit rejects the capture (`401`, `403` and `429` included). | `Failure` for a new `Charge`. `Pending` for a `Charge` whose capture the connector sent again. | Call again later. |
+| easyCredit `5xx` | `title` of the easyCredit response, or `CaptureFailed` | easyCredit answers the capture with a server error. easyCredit can still have booked the capture. | `Pending`. | Call again later. |
+| `502`, `504` | `CaptureFailed` | easyCredit is not reachable or answers the capture with a `2xx` other than `202` (`502`). Or easyCredit does not answer within 10 seconds (`504`). | `Pending`. | Call again later. |
+| easyCredit status, `502`, `504` | `title` of the easyCredit response or `Unknown Error` (easyCredit status), `CaptureFailed` (`502`, `504`) | The connector could not read the easyCredit transaction or its bookings (workflow steps 2 and 3). | No transaction change. | Call again later. |
+| `500` | `General` | The connector got an error that it does not expect, for example a request without a body, see [Request](#request). | Unknown. | Check the request. Then call again. |
+| `401`, `403` | `invalid_token`, `insufficient_scope` | See [Authentication errors](./ErrorResponses.md#authentication-errors). | No change. | See [Authentication errors](./ErrorResponses.md#authentication-errors). |
+
+easyCredit captures a transaction only once, so a repeated call cannot capture it twice, see [Repeated requests](#repeated-requests).
+
+For the rows with a transaction change or "No transaction change", the connector also writes the error into `easyCreditCaptureError`, see [Capture error field](#capture-error-field). The other rows do not write the field. For `404`, the log shows the warning `Could not write the capture error field on the payment`.
+
+A capture that easyCredit rejects: `code` and `message` hold the `title` of the easyCredit response. `fields` holds its `violations`. The values below show only the shape.
+
+```json
+{
+    "message": "<easyCredit title>",
+    "statusCode": 400,
+    "errors": [
+        {
+            "code": "<easyCredit title>",
+            "message": "<easyCredit title>",
+            "fields": [
+                {
+                    "field": "<field>",
+                    "message": "<message in English>",
+                    "messageDE": "<message in German>"
+                }
+            ]
+        }
+    ]
+}
+```
+<br />
+
+## Side effects
+
+- The connector adds a `Charge` transaction in state `Pending` before it calls easyCredit.
+- The connector sets a `Pending` `Charge` to `Success` or `Failure` from the easyCredit capture booking.
+- If easyCredit rejects the capture with a `4xx`, the connector sets the new `Charge` to `Failure`.
+- The connector settles open refunds from the easyCredit bookings, see [Refund Payment](./RefundPayment.md#open-refunds).
+- If the capture of an easyCredit payment fails, the connector writes the error into the payment custom field `easyCreditCaptureError`. A later successful call clears the field. See [Capture error field](#capture-error-field).
+<br />
+
+## How it works
+
+### Workflow
+
+1. **Read the payment**: the connector reads the commercetools payment with `paymentId`.
+   - If the payment has a `Charge` in state `Success`, the connector returns `204`. It does not call easyCredit.
+2. **Read the easyCredit bookings**: the connector reads the easyCredit transaction with its bookings.
+   - The connector does this only if the payment has a `Charge` or open refunds.
+   - The first capture of a payment without open refunds does not read the bookings. Earlier versions also do this.
+   - If the read is only for open refunds and fails, the capture continues. The refunds stay open.
+   - If the payment has a `Charge` and the read fails, the connector returns the error. Nothing changes.
+   - The read fails if easyCredit answers with an error, is not reachable or does not answer within 10 seconds.
+   - The connector settles open refunds from these bookings, as described in [Refund Payment](./RefundPayment.md#open-refunds).
+   - If the payment has a `Charge` in state `Pending`, the request ends here, see [Pending Charge](#pending-charge).
+   - If the bookings hold a `FAILED` capture booking, see [After a failed capture](#after-a-failed-capture).
+3. **Check the easyCredit transaction**: the connector reads the easyCredit transaction.
+   - The connector uses the custom field `easyCreditTechnicalTransactionId` of the `Authorization` transaction for this read.
+   - If the status is not `AUTHORIZED`, the connector returns `400 TransactionIsNotAuthorized`.
+   - If the read fails as in step 2, the connector returns the error.
+   - In these cases, the connector adds no `Charge` transaction and captures nothing.
+4. **Add a `Charge` transaction**: the connector adds a `Charge` transaction in state `Pending` before it calls easyCredit.
+   - An easyCredit notification that arrives early then finds the `Charge`.
+   - If a parallel capture request added its `Charge` first, this request returns `204` and does not capture.
+5. **Capture the easyCredit transaction**: the connector sends a capture request to easyCredit.
+   - The request has the commercetools `paymentId` as `orderId` and the optional `trackingNumber`. It has no amount.
+   - easyCredit accepts it (`202`): the connector returns `204`. The `Charge` stays `Pending`.
+   - easyCredit answers `409`, because it already has a capture for the transaction: the `Charge` stays `Pending`.
+   - After this `409`, the connector returns `204`. The booking of that capture completes the `Charge` (step 2 or 6).
+   - easyCredit answers with a `5xx` or a `2xx` other than `202`, is not reachable or does not answer in 10 seconds.
+   - In these cases, easyCredit can have booked the capture, so the `Charge` stays `Pending`.
+   - easyCredit rejects the capture with another `4xx` (`401`, `403` and `429` included): a new `Charge` becomes `Failure`.
+   - A `Charge` whose capture the connector sent again stays `Pending`, because its first capture can have reached easyCredit.
+6. **Complete the `Charge`**: easyCredit captures asynchronously.
+   - If easyCredit booked the capture, the easyCredit notification sets the `Charge` to `Success`.
+   - If the booking failed, the notification sets the `Charge` to `Failure` and writes the error into `easyCreditCaptureError`.
+   - With `CAPTURE_TRIGGER=CT_SHIPMENT_STATE`, a failed booking also sets the `paymentState` of the order to `Failed`.
+   - The notification needs the registered notification URL, see [Notification URL](./CommercetoolsFrontendIntegration.md#notification-url).
 
 ```mermaid
 sequenceDiagram
@@ -97,141 +194,128 @@ sequenceDiagram
     EC-)C: notification
     C->>CT: set Charge Success or Failure from the booking
 ```
-<br />
 
-## Example URL Call
+### Pending Charge
 
-To capture a payment, call this URL. Include a CommerceTools access token for authentication.
+A `Charge` can stay `Pending`, for example because the easyCredit notification did not arrive. For such a `Charge`, the capture booking in step 2 decides:
 
-### Request
+- `DONE`: the `Charge` becomes `Success` and the connector returns `204`.
+- `FAILED`: the `Charge` becomes `Failure` and the connector returns `400 CaptureBookingFailed`.
+- Still open (`PENDING` or `PROCESSING`): the `Charge` stays `Pending` and the connector returns `204`. This is true for any age of the `Charge`.
+- No capture booking: easyCredit did not receive the capture, or easyCredit does not list the booking yet. The connector sends the capture again for the same `Charge` (step 5). There is no time limit. easyCredit accepts one capture for each transaction and answers any further capture with `409`. A repeat therefore cannot capture twice.
+- No `bookings` in the easyCredit response: the `Charge` stays `Pending` and the connector returns `204`. easyCredit sends an empty list for a transaction without bookings. This case is therefore not expected.
 
-**HTTP Method:** `POST`  
-**URL:** `https://your-api-endpoint.com/payments/{payment_id}/capture`  
-**Headers:**
-```http
-Authorization: Bearer <access_token>
-Content-Type: application/json
-```
+### Repeated requests
 
-**Body** (required, can be `{}`): `trackingNumber` is optional (at most 50 characters). The connector passes it to EC. A request without a body returns `400 InvalidJsonInput`.
-```json
-{
-    "trackingNumber": "1Z999AA10123456784"
-}
-```
-<br />
+The connector captures a payment only once. If the payment has a `Charge` in state `Success`, the request returns `204` and does not capture again. A repeated request (for example, a shipping event that you send twice) is therefore safe. For a `Charge` in state `Pending`, see [Pending Charge](#pending-charge).
 
-### Response Format
-
-#### Success Response 204:
-If the capture succeeds, the API returns a `204 No content` response.
-
-#### Error Responses:
-
-| Status | `code` | When | `Charge` |
-| --- | --- | --- | --- |
-| `400` | `InvalidJsonInput` | The body is not valid, for example a `trackingNumber` longer than 50 characters. | none added |
-| `400` | `TransactionIsNotAuthorized` | The EC transaction is not `AUTHORIZED`. | none added |
-| `401` | `invalid_token` | The access token is missing or not valid. | none added |
-| `403` | `insufficient_scope` | The access token is valid, but has none of the scopes `manage_payments`, `manage_checkout_payment_intents` and `manage_project`. `fields.validAuthorities` lists them. | none added |
-| `404` | `404`, with `ResourceNotFound` in `fields` | No payment exists for `payment_id`. | none added |
-| `400` | `CaptureBookingFailed` | EC failed the capture booking, so the connector sends no more captures (workflow step 2). `fields.reason` holds the EC reason in English, if EC sent one. Every later capture request returns this error. See [After a failed capture](#after-a-failed-capture). | `Failure` for a `Pending` `Charge`, none added otherwise |
-| `409` | `409`, with `ConcurrentModification` in `fields` | Another request changed the payment while the connector added the `Charge`. The connector sent nothing to EC. You can request the capture again. | none added |
-| EC status (`4xx` other than `409`) | `title` of the EC response, or `CaptureFailed` | EC rejects the capture (`401`, `403` and `429` included). | `Failure` for a new `Charge`, `Pending` for a `Charge` whose capture was sent again |
-| EC status (`5xx`) | `title` of the EC response, or `CaptureFailed` | EC answers with a server error. EC may still have booked the capture. | `Pending` |
-| `502` / `504` | `CaptureFailed` | EC is not reachable or answers with a `2xx` other than `202` (`502`), or EC does not answer within 10 seconds (`504`). | `Pending`, or unchanged if this occurs while the connector reads the EC transaction or its bookings (workflow steps 2 and 3) |
-
-After an error other than `400 CaptureBookingFailed`, you can request the capture again. EC captures a transaction only once, so a retry cannot capture it twice.
-
-A payment that does not exist:
-
-```json
-{
-    "message": "The Resource with ID '8efc676b-1069-437-87e2-ad3bba70e35b' was not found.",
-    "statusCode": 404,
-    "errors": [
-        {
-            "code": 404,
-            "message": "The Resource with ID '8efc676b-1069-437-87e2-ad3bba70e35b' was not found.",
-            "fields": [
-                {
-                    "code": "ResourceNotFound",
-                    "message": "The Resource with ID '8efc676b-1069-437-87e2-ad3bba70e35b' was not found."
-                }
-            ]
-        }
-    ]
-}
-```
-
-A capture that EC rejects: `code` and `message` hold the `title` of the EC response. `fields` holds its `violations`. The values below show only the shape.
-
-```json
-{
-    "message": "<EC title>",
-    "statusCode": 400,
-    "errors": [
-        {
-            "code": "<EC title>",
-            "message": "<EC title>",
-            "fields": [
-                {
-                    "field": "<field>",
-                    "message": "<message in English>",
-                    "messageDE": "<message in German>"
-                }
-            ]
-        }
-    ]
-}
-```
+After an error other than `400 CaptureBookingFailed`, you can call again. easyCredit captures a transaction only once, so a repeated call cannot capture it twice.
 <br />
 
 ## After a failed capture
 
-After EC fails the capture booking of a payment, commercetools shows this:
+After easyCredit fails the capture of a payment (a `FAILED` capture booking), the connector sends no more captures. This applies for every reason that easyCredit gives. The easyCredit API allows only one capture for each transaction, see the [easyCredit merchant API definition](https://partner.easycredit-ratenkauf.de/api/merchant/v3/openapi). The connector does not send a further capture, so the easyCredit answer for other failure reasons does not apply.
 
-- The `Charge` stays in state `Failure`. EC notifications complete only a `Charge` in state `Pending`. A further `FAILED` notification therefore changes nothing.
-- Every later capture request returns `400 CaptureBookingFailed`. It sends nothing to EC and adds no `Charge`.
+After the failed capture, commercetools shows this:
 
-Check the transaction in the EC merchant portal. An expired transaction cannot be captured, through the API or in the portal.
+- The `Charge` stays in state `Failure`. easyCredit notifications complete only a `Charge` in state `Pending`. A further `FAILED` notification therefore changes nothing.
+- Every later capture request returns `400 CaptureBookingFailed`. The connector sends nothing to easyCredit and adds no `Charge`.
 
-A capture in the EC merchant portal is not supported, see [Overview](#overview).
+For a payment without a `Charge` and without open refunds, the connector does not read the bookings in step 2. This is true even if easyCredit holds a `FAILED` capture booking. An example is a capture of an earlier version that added no `Charge`. The connector then sends the capture. If easyCredit answers `409` (as in the sandbox, see [Test notes](#test-notes)), the new `Charge` stays `Pending` and the connector returns `204`. The next capture request reads the booking, sets the `Charge` to `Failure` and returns `400 CaptureBookingFailed`.
 
-If a capture was made outside the connector, you must record it by hand. Add a `Charge` in state `Success` with the commercetools API (`addTransaction`). Capture requests then return `204` and do not call EC (condition 3). The `Failure` `Charge` stays as it is.
+Check the transaction in the easyCredit merchant portal. easyCredit cannot capture an expired transaction, through the API or in the portal. For a capture in the portal, see [Overview](#overview).
+
+If somebody captured the payment outside the connector, you must record the capture manually. Add a `Charge` in state `Success` with the commercetools API (`addTransaction`). Capture requests then return `204` and do not call easyCredit, see [Repeated requests](#repeated-requests). The `Failure` `Charge` stays as it is.
+<br />
+
+## Capture error field
+
+The payment custom field `easyCreditCaptureError` (type String) shows the last capture error of the payment. The connector writes the field when a capture of an easyCredit payment fails. This applies to the capture API, to [Capture on shipment state](#capture-on-shipment-state) and to a `FAILED` booking notification. Request errors (`400 InvalidJsonInput`, `401`, `403`, `404`) do not write the field.
+
+The value has the format `<code> (<HTTP status>): <message>`. If the message only repeats the code, the value has no `: <message>`. If easyCredit sent a reason or violation messages, the value also has ` Reason: <reason>` at the end. For an error that is not a connector error, the value is only the error message. Examples:
+
+```text
+NOT_FOUND (404) Reason: transaction with id <ID> not found
+CaptureBookingFailed (400): easyCredit failed the capture of this payment, so no further capture is sent. Check the transaction in the easyCredit merchant portal.
+```
+
+- A successful capture call clears the field. If the `Charge` is already `Failure`, the field keeps the error.
+- A `Success` notification does not clear the field. Read the field together with the `Charge` state. If the `Charge` is `Success`, the error is old.
+- The field is in the payment custom type (`PAYMENT_CUSTOM_TYPE_KEY`, default `easy-credit-payment`). The post-deploy script adds the field to this type.
+- If the payment has no custom type, the connector sets this type on the payment.
+- If the payment has another custom type without this field, the connector cannot write the field.
+- If a write fails, the capture result does not change. The log shows the warning `Could not write the capture error field on the payment`.
+<br />
 
 ## Capture on shipment state
 
-With `CAPTURE_TRIGGER=CT_SHIPMENT_STATE`, the connector captures the payment when the order's `shipmentState` changes to `Shipped`. The shop does not need to call the capture API. The default `API` keeps the capture API as the only trigger.
+The setting `CAPTURE_TRIGGER` selects what starts the capture:
+
+| Value | Capture starts when |
+| --- | --- |
+| `API` (default) | The shop calls `POST /payments/{paymentId}/capture`. |
+| `CT_SHIPMENT_STATE` | The `shipmentState` of an order changes to `Shipped`. The capture API stays available. |
+
+With `CT_SHIPMENT_STATE`, the connector registers a commercetools [API Extension](https://docs.commercetools.com/api/projects/api-extensions) on order updates. commercetools calls the connector in the same request that sets `Shipped`. The connector captures the easyCredit payments of the order with the [workflow](#workflow) of the capture API.
 
 ### Setup
 
-1. Add the `manage_extensions` scope to the connector API client (`CTP_SCOPES`).
-2. Set `CAPTURE_TRIGGER` to `CT_SHIPMENT_STATE` and deploy. The post-deploy script registers the API Extension `easycredit-order-shipped-capture` on order updates. It calls `POST /extensions/order-shipped` of the connector with a secret derived from `API_PASSWORD`.
+1. Check that the project has less than 25 API Extensions. commercetools allows at most 25. Otherwise the post-deploy script fails.
+2. Create a new connector API client with the current scopes and `manage_extensions`. You cannot add a scope to an existing API client.
+3. In the connector configuration, set `CTP_CLIENT_ID`, `CTP_CLIENT_SECRET` and `CTP_SCOPES` of the new client together.
+4. Set `CAPTURE_TRIGGER` to `CT_SHIPMENT_STATE`.
+5. Redeploy the connector. The post-deploy script registers the API Extension `easycredit-order-shipped-capture`. With `CT_SHIPMENT_STATE`, the post-deploy script fails without `manage_extensions`.
+6. Read the extension with `GET /{projectKey}/extensions/key=easycredit-order-shipped-capture`. Check that it exists.
 
-Back to `API`: deploy again. The post-deploy script deletes the extension. Undeploying the connector also deletes it. Keep `manage_extensions` until the extension is gone: with `CT_SHIPMENT_STATE`, an undeploy without this scope fails instead of leaving the extension behind, because a left-over extension blocks every `Shipped` update. A project can have at most 25 API Extensions.
+commercetools calls `POST /extensions/order-shipped` of the processor. The `Authorization` header has a secret that the connector derives from `API_PASSWORD`. If `API_PASSWORD` changes, the post-deploy script must complete. Otherwise each `Shipped` update fails, see [Limits](#limits).
 
-### What triggers a capture
+**Switch back.** Set `CAPTURE_TRIGGER` to `API` and redeploy. The post-deploy script deletes the extension. An undeploy of the connector also deletes the extension. Keep `manage_extensions` until the extension is deleted:
 
-- Only a change to `Shipped`. Every other state captures nothing, `Partial` and `Delivered` included. An order set straight to `Delivered` is not captured.
-- Orders that were `Shipped` before the switch are not captured. Neither is an order that is created with `shipmentState` `Shipped`, for example by an order import. Capture them with the capture API.
-- Every easyCredit payment of the order with a `Success` `Authorization` transaction is captured, with the same workflow and checks as the capture API. A payment that already has a `Success` `Charge` is skipped, and so is a payment reference whose payment was deleted.
-- `trackingNumber` is the first `trackingData.trackingId` of the last delivery of the order. A tracking ID longer than 50 characters is not sent.
+- With `API` and without this scope, the redeploy does not fail. The extension stays, and each `Shipped` update still calls the connector.
+- With `CT_SHIPMENT_STATE` and without this scope, the pre-undeploy script fails, so the extension stays. We did not test if Connect then stops the undeploy.
+- If the extension stays, delete it before the undeploy: `DELETE /{projectKey}/extensions/key=easycredit-order-shipped-capture?version=<version>`. Use a token with `manage_extensions`.
 
-### What the merchant sees
+### What starts a capture
 
-A failed capture never rejects the order update. The order is saved as `Shipped`, also when the capture fails. For the cases in which commercetools still rejects the update, see [Limits](#limits).
+- Only a change of `shipmentState` to `Shipped` starts a capture. `Partial`, `Delivered` and the other states do not. An order that changes directly to `Delivered` gets no capture.
+- An order that was `Shipped` before the switch gets no capture. An order that you create with `shipmentState` `Shipped`, for example in an order import, gets no capture. Capture these orders with the capture API.
+- The connector captures each easyCredit payment of the order that has a `Success` `Authorization` transaction. It skips a payment with a `Success` `Charge`. It skips a payment reference whose payment does not exist.
+- The `trackingNumber` is the first `trackingData.trackingId` of the last delivery of the order. If the tracking ID has more than 50 characters, the connector sends no tracking number.
 
-- Capture sent: the `Charge` is `Pending` until the EC notification completes it. `paymentState` of the order does not change. If EC fails the booking later, for example because the transaction expired, the notification sets the `Charge` to `Failure`, writes `easyCreditCaptureError` and sets the order's `paymentState` to `Failed`.
-- Capture failed: the same update sets the order's `paymentState` to `Failed`. This includes the cases in which the outcome is unknown, for example an EC timeout or `5xx`. The `Charge` then stays `Pending`, and EC may still book the capture. Its notification completes the `Charge`, but it does not change `paymentState` or `easyCreditCaptureError`. Check the `Charge` before you act on `Failed`. The payment custom field `easyCreditCaptureError` holds the error as `<code> (<HTTP status>): <message>`, plus `Reason: <reason>` if EC sent a reason or error messages, for example `NOT_FOUND (404) Reason: transaction with id <ID> not found` or `CaptureBookingFailed (400): easyCredit failed the capture of this payment, so no further capture is sent. Check the transaction in the easyCredit merchant portal. Reason: <EC reason>`. A message that only repeats the code is left out, for example `Booking not allowed (409)`. The connector logs the error with order and payment ID. A payment without a custom type gets the type from `PAYMENT_CUSTOM_TYPE_KEY` to hold this field. If the payment has a custom type of another connector without this field, only the log holds the error.
-- Capture still running after 7 seconds: the order is saved without waiting and `paymentState` does not change. The connector logs the warning `Automatic easyCredit capture still running, order update answered without waiting`. If the capture call fails after that, only `easyCreditCaptureError` and the log show it. If EC fails the booking later, the notification handles it as for a sent capture. If the connector stops before it sends the capture to EC, the `Charge` stays `Pending` and no notification comes. Watch for this warning and for old `Pending` `Charge` transactions, and call the capture API for those payments. It sends the capture again.
+### Result of the order update
 
-To retry, call the capture API for the payment. On success it clears `easyCreditCaptureError`. Set `paymentState` back yourself, the connector does not change it.
+The connector waits for the capture, but not longer than 7 seconds. Then it answers commercetools. It never refuses the order update, so commercetools saves `Shipped` also after a failed capture. For the exceptions, see [Limits](#limits).
+
+| Capture result | `paymentState` of the order | `Charge` | What to do |
+| --- | --- | --- | --- |
+| easyCredit accepted the capture. | No change. | `Pending`. The notification completes it. | Nothing. If easyCredit fails the booking later, the notification sets `Failure`, writes `easyCreditCaptureError` and sets `paymentState` to `Failed`. |
+| The capture failed within 7 seconds, for example `400 TransactionIsNotAuthorized` or an easyCredit `5xx`. | `Failed`, in the same update. | No `Charge` if a check failed before the capture, for example `TransactionIsNotAuthorized`. `Failure` after an easyCredit `4xx` or `CaptureBookingFailed`. `Pending` after a `5xx`: easyCredit can still book the capture. | Read `easyCreditCaptureError` and the `Charge`. A later `Success` notification does not change `paymentState` or the field. Act on the code as in [Error responses](#error-responses). For a code that allows a retry, call the capture API. |
+| The capture still runs after 7 seconds, for example because easyCredit does not answer. The connector waits 10 seconds for easyCredit, so an easyCredit timeout always gives this result. | No change. | No `Charge` if the connector did not add it yet, for example after a timeout of the transaction read. Otherwise `Pending`. | If the capture fails later, only `easyCreditCaptureError` and the log show it. Find these payments as described in [Monitoring](#monitoring). Call the capture API for each one. |
+
+The connector never sets `paymentState` back. After a successful retry, set `paymentState` yourself.
+
+If the processor stops during the capture, the payment can have no `Charge` or a `Pending` `Charge`, and no notification arrives. Find these payments as described in [Monitoring](#monitoring), and call the capture API for them. For a `Pending` `Charge`, the capture API sends the capture again, see [Pending Charge](#pending-charge).
+
+### Monitoring
+
+Check these items every day. The queries are examples. Test them in your project first.
+
+- Payments with an error: `paymentMethodInfo(paymentInterface="easycredit") and custom(fields(easyCreditCaptureError is defined))`. Compare the field with the `Charge` state, see [Capture error field](#capture-error-field).
+- Orders with a failed capture: `shipmentState="Shipped" and paymentState="Failed"`.
+- Old `Pending` `Charge` transactions: `transactions(type="Charge" and state="Pending") and lastModifiedAt < "<now minus 1 day>"`.
+- `Shipped` orders whose easyCredit payment has a `Success` `Authorization` and no `Charge`.
+
+Also send an alert for the log messages `Automatic easyCredit capture failed` and `Automatic easyCredit capture still running, order update answered without waiting`.
 
 ### Limits
 
-- The extension runs for every order that changes to `Shipped`, whatever its payment method. If the connector does not answer, the shipping update of every such order fails, not only of easyCredit orders.
-- commercetools waits at most 10 seconds for the connector. If the connector does not answer in time, for example while it starts after a scale to zero, the order update fails with `504` and the order is not saved as `Shipped`. Set it again.
-- The connector answers `401` if the secret in the extension does not match, and commercetools then rejects the order update with `502`. This happens if `API_PASSWORD` changed and the post-deploy script did not finish. Deploy again.
-- Other API Extensions on order updates run in the same request. If one of them fails, commercetools rejects the update after the connector may already have sent the capture to EC. The order is then not `Shipped`, but the `Charge` is `Pending`. Set `Shipped` again: the connector does not capture twice, it completes the `Pending` `Charge` from the EC booking.
-- The capture API stays available in both modes.
+These limits come from commercetools [API Extensions](https://docs.commercetools.com/api/projects/api-extensions).
+
+- **All orders depend on the connector.** The extension runs for each order that changes to `Shipped`, with any payment method. commercetools waits at most 10 seconds. If the connector does not answer in this time, commercetools refuses the update with `504 ExtensionNoResponse`. The order does not become `Shipped`. Set `Shipped` again.
+- **Wrong secret.** If the secret does not match, the connector answers `401 Unauthorized`, and commercetools refuses the update. We expect `502 ExtensionBadResponse`, but we did not test it. This occurs if `API_PASSWORD` changed and the post-deploy script did not complete. Redeploy.
+- **Other API Extensions.** Other extensions on order updates run in the same request. If one of them fails, commercetools refuses the update. The connector can already have sent the capture. Then the order is not `Shipped`, but the `Charge` is `Pending`. Set `Shipped` again. The connector does not capture twice, see [Repeated requests](#repeated-requests).
+<br />
+
+## Test notes
+
+- Recorded by 2026-11-12: in the easyCredit sandbox, a further capture after a failed capture on an expired transaction got `409 CAPTURE already submitted`. This is the same answer as for a duplicate capture.

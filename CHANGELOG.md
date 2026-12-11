@@ -2,45 +2,201 @@
 
 This file lists the notable changes to the easyCredit commercetools connector (processor and enabler). The changelog starts with release `1.1.0`. It does not list earlier changes.
 
-## [Unreleased]
+## [1.2.0] - YYYY-MM-DD
+
+This release adds express checkout. The shopper starts installment payment or pay by invoice from the product page or the cart. The shopper enters customer data and address on the easyCredit page. The release also adds widget visibility per page and merchant amount limits. It moves the cart freeze from payment creation to authorization. At authorization, the connector also checks that the cart address did not change. Optionally, the connector captures the payment when the order changes to `Shipped`.
+
+Install these parts:
+
+- **Processor and enabler `1.2.0`, deployed from the same build.** The processor and the enabler are two applications of one connector deployment.
+- **Runtime enabler:** Load the enabler from the asset URL of the deployed connector. See [Load the enabler](docs/CommercetoolsFrontendIntegration.md#load-the-enabler).
+- **TypeScript types:** Add the npm package `@shopmacher/easy-credit-commercetools-component@^1.2.0` as a development dependency. Use the package only in `import type` lines. Earlier versions do not have the express button types.
+
+### Breaking changes in 1.2.0
+
+Each item says who must act. The steps are in [Upgrade to 1.2.0](#upgrade-to-120).
+
+- **All shops: the transaction custom type needs three new fields before the deploy.** Authorize Payment writes `easyCreditCartFrozen` and `easyCreditAuthorizationSent`. Create Payment writes `easyCreditAddressHash` for the regular checkout. Without these fields, these calls fail. The post-deploy script adds the fields, but only after the deployment of the new version. Add the fields before the deploy, see [Details for 1.2.0](#details-for-120).
+- **All shops: authorize can refuse a changed cart.** Authorization now checks the cart again for every payment type, also for installment payment. The check covers amount, line items, excluded items, addresses and currency. If the cart changed after the easyCredit page, authorization fails with `400`, for example `AmountMismatch`. If the billing or shipping address of a regular payment changed, the error is `AddressChangedAfterApproval`. The transaction is `Failure`.
+
+  Do not create the order, and let the shopper start again, see [Restart after a failed authorization](docs/CommercetoolsFrontendIntegration.md#restart-after-a-failed-authorization). For the other authorize errors, see [Authorize Payment](docs/AuthorizePayment.md#error-responses).
+- **Shops that let the shopper change the address after Create Payment: these orders now fail.** An example is a review page after the easyCredit page. Authorization refuses the order with `400 AddressChangedAfterApproval`. Before, the connector authorized the payment with an address that easyCredit did not approve. Let the shopper change the address only before Create Payment, see [Lock the address](docs/CommercetoolsFrontendIntegration.md#lock-the-address).
+- **All shops with a back office or BFF that calls capture or refund: a missing scope returns `403`.** A valid token without `manage_payments`, `manage_checkout_payment_intents` or `manage_project` now gets `403 insufficient_scope`, not `401 invalid_token`. Handle both. The 1.1.0 notes that say "`401 invalid_token` means a missing scope" no longer apply.
+- **All shops: an invalid express setting stops the connector.** `EXPRESS_BUTTON_ENABLED` must be `0` or `1`. `EXPRESS_BUTTON_VISIBILITY` must be `PDP_AND_CART`, `PDP` or `CART`. Another value stops the processor, also for shops without express and for the regular checkout. If you do not use express, leave both settings unset. See [Invalid settings](processor/README.md#invalid-settings).
+- **Shops that read cart update errors: the commercetools message is gone.** A failed cart update returns only `code` and `field` for each error. The commercetools message can quote the data of the shopper, so the connector removes the message.
+- **TypeScript shops that use the widget: `mount()` returns `Promise<boolean>`.** Before, the method returned `Promise<void>`. Code that only awaits the promise does not change. The promise resolves `true` when the widget has rendered, or 5 seconds after the component added the widget without a render. In the second case, the widget still shows when the easyCredit script arrives later. The promise resolves `false` when no widget shows.
+- **Shops with only pay by invoice (`INSTALLMENT_PAYMENT_ENABLED=0`): no payment type switch.** `paymentSwitchPossible` is `true` only when both payment types are on. If `INSTALLMENT_PAYMENT_ENABLED=0`, easyCredit no longer offers the switch to installment payment.
+
+### Upgrade to 1.2.0
+
+#### From 1.1.0
+
+Do the steps in this order. Each item has a label: **All shops**, **Express only** (only a shop that sets `EXPRESS_BUTTON_ENABLED=1` or calls the express endpoints) or **Optional**.
+
+1. **Before the deploy.** Do these steps before the deploy of the connector. These changes also work with 1.1.0.
+   1. **All shops. Transaction fields.** Add `easyCreditCartFrozen`, `easyCreditAuthorizationSent` and `easyCreditAddressHash` to the transaction custom type. See [Details for 1.2.0](#details-for-120).
+   2. **All shops. Payment custom type key.** Check that the key of the payment custom type is free. See [Details for 1.2.0](#details-for-120). The post-deploy script creates the payment custom type in every shop, also without express.
+   3. **All shops. Authorize errors.** If authorize refuses a changed cart, follow [Restart after a failed authorization](docs/CommercetoolsFrontendIntegration.md#restart-after-a-failed-authorization). See [Breaking changes in 1.2.0](#breaking-changes-in-120).
+   4. **All shops. Capture and refund errors.** If your back office or BFF handles `401` from capture or refund, also handle `403 insufficient_scope`.
+   5. **All shops. Express settings.** If `EXPRESS_BUTTON_ENABLED` or `EXPRESS_BUTTON_VISIBILITY` is set, check its value. If you do not use express, leave both settings unset.
+   6. **Optional. Scopes.** To send the account creation date of logged-in customers, add `view_customers` to `CTP_SCOPES` and the API client. Express payments then send this date. See [Create Express Payment](docs/CreateExpressPayment.md). The connector API client needs no other new scope. Express gets the shipping methods that match the cart, and the required scope `manage_orders` covers this. Only capture on shipment state needs a new scope, see step 3.5.
+   7. **All shops. Select the deploy time.** Deploy at a time with few checkouts, as for 1.1.0.
+2. **Deploy the processor and the enabler together.** Deploy release `1.2.0` to the existing deployment. Use the procedure of step 2 of the 1.1.0 [upgrade checklist](#upgrade-checklist). Use [Redeploy](https://docs.commercetools.com/connect/deployments#redeploy) with `updateConnector: true`. Do not set `skipScripts` to `true`.
+
+   For an organization connector, first set the release tag of 1.2.0 with Set Repository. Send the stored `repository.url` without a change, and change only `tag`. Then publish the connector again.
+
+   Redeploy uses the latest published state of the connector. This state can be a later release. So before you redeploy, read the connector with [Get Connector](https://docs.commercetools.com/connect/connectors). Check that `repository.tag` is the tag of release 1.2.0. Record the go-live time as the upgrade checklist describes.
+3. **After the deploy.**
+   1. **All shops. Version.** Check that `connector.repository.tag` of Get Deployment is the tag of release 1.2.0 or later.
+   2. **All shops. Custom types.** Read the transaction custom type. Check that the type has all six fields of [Details for 1.2.0](#details-for-120). Do not rely on the deployment status.
+   3. **All shops. Payment custom type.** Read the payment custom type (`PAYMENT_CUSTOM_TYPE_KEY`, default `easy-credit-payment`). Check that the type exists and includes `payment` in `resourceTypeIds`. Check that the type has `easyCreditExpress`, `easyCreditExpressPlaceholderAddress`, `easyCreditExpressShippingMethod` and `easyCreditCaptureError`. If an express field is missing, the express endpoints return `503 ExpressNotConfigured`. If `easyCreditCaptureError` is missing, the connector cannot record capture errors, see [Capture error field](docs/CapturePayment.md#capture-error-field).
+   4. **All shops. Connector URLs.** Check that your shop uses the processor URL and the asset URL of the deployment. See [Connector deployment](docs/CommercetoolsFrontendIntegration.md#connector-deployment).
+   5. **Optional. Capture on shipment state.** To capture when an order changes to `Shipped`, do the [setup](docs/CapturePayment.md#setup). The setup needs a new API client with `manage_extensions`. Read the [limits](docs/CapturePayment.md#limits) first: each `Shipped` update then depends on the connector.
+4. **Deploy the shop code.** Deploy the shop code after the deploy of the connector. Until the connector deploy, the asset URL serves the 1.1.0 enabler. Between the connector deploy and the shop deploy, your 1.1.0 shop code runs against the 1.2.0 connector. Step 1 prepares the shop code for this. The express button stays hidden while `EXPRESS_BUTTON_ENABLED` is not `1`.
+   1. **All shops. Types.** Update the development dependency `@shopmacher/easy-credit-commercetools-component` to `^1.2.0`.
+   2. **All shops that use the widget.** You can remove code that clears the container or waits for the easyCredit component. `mount()` now resolves `true` or `false`. See [Widget component](docs/WebComponents.md#widget-component).
+   3. **Optional. Express checkout.** Add the express button and the express return, see [Express checkout](docs/CommercetoolsFrontendIntegration.md#express-checkout). Then set `EXPRESS_BUTTON_ENABLED=1`.
+   4. **Optional. Widget visibility.** Set `WIDGET_VISIBILITY` to show the widget only on the product page or only in the cart. If your cart route is not `/cart` or `/checkout`, pass `placement`. See [Placement](docs/WebComponents.md#placement).
+   5. **Optional. Redirect hosts.** Set `REDIRECT_ALLOWED_HOSTS` to the hosts of your shop, see [Redirect links](docs/CreatePayment.md#redirect-links).
+   6. **Optional. Amount limits.** Set `*_MIN_AMOUNT` and `*_MAX_AMOUNT` to narrow the easyCredit limits, see [Merchant amount limits](docs/GetPaymentMethod.md#merchant-amount-limits).
+5. **In-flight payments.** If a payment started before the deploy, 1.1.0 froze its cart at payment creation. 1.2.0 did not set this freeze, so 1.2.0 treats it as a freeze of your shop. For such a cart, these events have these results:
+
+   - **Authorize succeeds.** The cart stays frozen for the order.
+   - **Authorize [ends the attempt](docs/AuthorizePayment.md#ends-the-attempt), or easyCredit declines the payment.** The CT transaction becomes `Failure`, and the connector unfreezes the cart, as for every cart. The exception is a cart with another easyCredit payment that is `Initial`, `Pending` or `Success`.
+   - **Authorize [keeps the attempt](docs/AuthorizePayment.md#keeps-the-attempt).** The cart stays frozen. A retry can succeed.
+   - **The shopper starts a new easyCredit payment for the cart.** The connector sets the old CT transaction to `Failure`, but the cart stays frozen.
+   - **Your shop calls the cancel webhook.** The connector [releases the cart](docs/CancelPayment.md#cart-cleanup).
+   - **None of these events occurs**, for example because the shopper left the easyCredit page. The cart stays frozen. Step 5.2 unfreezes these carts.
+
+   Payments from before the deploy have no address hash, so authorize does not check their address.
+   1. **All shops.** Keep the server call of the cancel webhook. Your shop sends this request when the shopper selects a payment method that is not easyCredit. See [Request from your server](docs/CancelPayment.md#request-from-your-server).
+   2. **All shops.** Unfreeze the carts that stay frozen. Do this once 30 minutes after the go-live time. Do it again one day later. See [Details for 1.2.0](#details-for-120).
+6. **Rollback to 1.1.0.** This text is guidance only. We did not test the rollback. Test it in a test project first.
+   - Roll back the shop code together with the connector. The 1.1.0 enabler has no express button.
+   - If an express payment is not authorized, nobody can complete it after the rollback. The reason is that 1.1.0 has no express return endpoint. The cart of this payment keeps the placeholder address `{ "country": "DE" }` and the shipping method that the connector set. Remove the address and the shipping method through the commercetools API, or ask the shopper to start again.
+   - If 1.2.0 froze a cart at authorization, the cart stays frozen until the cancel webhook releases it.
+   - If 1.2.0 created a payment and did not authorize it, the payment fails at authorize with `400 AmountMismatch` after the rollback. The reason is that 1.1.0 authorizes only a frozen cart, and 1.2.0 does not freeze the cart at payment creation. Ask these shoppers to start the payment again. Roll back at a time with few checkouts.
+   - If you roll back, the new custom fields stay. 1.1.0 ignores these fields.
+
+#### From 1.0.x
+
+Deploy 1.2.0 directly, without a deploy of 1.1.0 first. Do the steps of the 1.1.0 [upgrade checklist](#upgrade-checklist) and of [From 1.1.0](#from-110) in this order:
+
+1. **Before the deploy.** Do steps 1.1 to 1.8 of the 1.1.0 checklist. Then do steps 1.1 to 1.6 of [From 1.1.0](#from-110).
+
+   In 1.1.0 step 1.1, a token without the scope gets `403 insufficient_scope`, not `401 invalid_token`. Add each field of the table in [Details for 1.2.0](#details-for-120) that your type does not have. For a 1.0.x type, these are `easyCreditInterest`, `easyCreditTotalValue` and the three fields of 1.2.0. In 1.1.0 step 1.8, `paymentSwitchPossible` is now `true` only when both payment types are on. See [Breaking changes in 1.2.0](#breaking-changes-in-120).
+
+   Then select the deploy time (1.1.0 step 1.9).
+2. **Deploy 1.2.0** as in step 2 of [From 1.1.0](#from-110). Record the go-live time. The [order recovery job](docs/CommercetoolsFrontendIntegration.md#order-recovery-job) uses this time as its lower time limit.
+3. **After the deploy.** Do steps 3.1 to 3.5 of [From 1.1.0](#from-110). The type check there covers the interest fields of 1.1.0 step 3.2. Then do steps 3.4 to 3.7 of the 1.1.0 checklist. In 1.1.0 step 3.5, a token without the scope gets `403 insufficient_scope`, not `401 invalid_token`.
+4. **Deploy the shop code.** Do the steps of 1.1.0 step 4 first. Then do the steps of step 4 of [From 1.1.0](#from-110). Until the deploy, the asset URL serves the 1.0.x enabler, as 1.1.0 step 4 describes.
+5. **In-flight payments.** Do 1.1.0 step 5 and step 5 of [From 1.1.0](#from-110). 1.0.x also froze the cart at payment creation.
+6. **Rollback.** For a rollback, use the 1.1.0 rollback notes (1.1.0 step 6) and the express items of step 6 of [From 1.1.0](#from-110). The rollback goes to 1.0.x. 1.0.x does not check the cart at authorize. For a payment that 1.2.0 created and did not authorize, authorize uses the amount of the easyCredit page. This is also true if the shopper changed the cart after that page. Check the orders of these payments against the amount in the easyCredit merchant portal.
+
+#### Details for 1.2.0
+
+- **Transaction custom type.** Use the type with the key `TRANSACTION_CUSTOM_TYPE_KEY` (default `easy-credit-technical-transaction-id`). 1.2.0 needs these fields in this type:
+
+  | Field | Type | Since |
+  | --- | --- | --- |
+  | `easyCreditTechnicalTransactionId` | `String` | 1.0.x |
+  | `easyCreditInterest` | `Number` | 1.1.0 |
+  | `easyCreditTotalValue` | `Number` | 1.1.0 |
+  | `easyCreditCartFrozen` | `Boolean` | 1.2.0 |
+  | `easyCreditAuthorizationSent` | `Boolean` | 1.2.0 |
+  | `easyCreditAddressHash` | `String` | 1.2.0 |
+
+  Read the type first and note its `version`. Send one `addFieldDefinition` action for each missing field, because commercetools refuses a field that exists. In the request, remove the actions for the fields that the type has. The request needs the `manage_types` scope and works with every earlier release. Replace `<region>`, `<projectKey>`, `<TRANSACTION_CUSTOM_TYPE_KEY>`, `<token>` and the version:
+
+  ```sh
+  curl -X POST 'https://api.<region>.commercetools.com/<projectKey>/types/key=<TRANSACTION_CUSTOM_TYPE_KEY>' \
+    -H 'Authorization: Bearer <token>' -H 'Content-Type: application/json' \
+    -d '{
+      "version": <version of the type>,
+      "actions": [
+        { "action": "addFieldDefinition", "fieldDefinition": { "name": "easyCreditCartFrozen", "label": { "en": "EasyCredit Cart Frozen By Connector" }, "required": false, "type": { "name": "Boolean" } } },
+        { "action": "addFieldDefinition", "fieldDefinition": { "name": "easyCreditAuthorizationSent", "label": { "en": "EasyCredit Authorization Sent" }, "required": false, "type": { "name": "Boolean" } } },
+        { "action": "addFieldDefinition", "fieldDefinition": { "name": "easyCreditAddressHash", "label": { "en": "EasyCredit Address Hash" }, "required": false, "type": { "name": "String" }, "inputHint": "SingleLine" } }
+      ]
+    }'
+  ```
+
+  For a 1.0.x type, also add these two actions to the `actions` array of the request above. Put a comma after the action that comes before them. The post-deploy script then finds these fields and does not add them again.
+
+  ```json
+  { "action": "addFieldDefinition", "fieldDefinition": { "name": "easyCreditInterest", "label": { "en": "EasyCredit Interest" }, "required": false, "type": { "name": "Number" } } },
+  { "action": "addFieldDefinition", "fieldDefinition": { "name": "easyCreditTotalValue", "label": { "en": "EasyCredit Total Value" }, "required": false, "type": { "name": "Number" } } }
+  ```
+- **Payment custom type, all shops.** Before the deploy, read `GET https://api.<region>.commercetools.com/<projectKey>/types/key=<PAYMENT_CUSTOM_TYPE_KEY>`. A `404` means that the key is free. The post-deploy script creates the payment custom type or adds its fields in every shop. The script uses the key `PAYMENT_CUSTOM_TYPE_KEY` (default `easy-credit-payment`). Express payments use the type for their flags. An easyCredit payment without a custom type gets the type after a failed capture, for the field `easyCreditCaptureError`.
+
+  If a type with this key exists and its `resourceTypeIds` do not include `payment`, the script fails at this type. At that point, the script has already updated the transaction custom type. The regular checkout still works, but the express endpoints return `503 ExpressNotConfigured`. The connector cannot write `easyCreditCaptureError`. The script also stops before it registers or deletes the API Extension of capture on shipment state. In this case, after the deploy, set `PAYMENT_CUSTOM_TYPE_KEY` to an unused key in the configuration of the installed connector. See [Manage installed Connectors](https://docs.commercetools.com/merchant-center/connect#manage-installed-connectors). Then check the type as in step 3.3 of [From 1.1.0](#from-110).
+- **Unfreeze the carts that stay frozen.** Query the frozen carts that were created before the go-live time, together with their payments:
+
+  ```sh
+  curl -G -g 'https://api.<region>.commercetools.com/<projectKey>/carts' \
+    -H 'Authorization: Bearer <token>' \
+    --data-urlencode 'where=cartState="Frozen" and createdAt < "<go-live time>" and createdAt > "<go-live time minus 30 days>"' \
+    --data-urlencode 'expand=paymentInfo.payments[*]' \
+    --data-urlencode 'limit=500'
+  ```
+
+  Write the times in ISO 8601, for example `2026-12-10T08:00:00.000Z`. The token needs `view_orders` or `manage_orders`. If the result has 500 carts, query again with `offset=500`.
+
+  30 days is an example value. Select the carts that have an easyCredit payment (`paymentMethodInfo.paymentInterface` `easycredit`, case-insensitive) and no easyCredit payment whose `Authorization` transaction is `Initial`, `Pending` or `Success`. Skip carts that your shop froze for its own reasons, for example carts that your shop marks with its own custom field. For each remaining cart, call the cancel webhook from your server for one of its easyCredit payments, without a query. The connector then unfreezes the cart.
+
+  A cart with an `Initial` or `Pending` payment can still have a running attempt. If such a cart is still frozen, the second run one day later finds it. Use the back-office API client, see [Back-office API client](docs/CommercetoolsFrontendIntegration.md#back-office-api-client).
+
+### Known limitations in 1.2.0
+
+- **Capture on shipment state blocks shipping if the connector is down.** Each `Shipped` update of each order then waits for the connector, see [Limits](docs/CapturePayment.md#limits).
+- **The easyCredit alert after an accept.** The easyCredit express button has its own alert. If the shop has not redirected the shopper 10 seconds after the accept, the button shows this alert. The enabler hides this alert, so the shopper sees only the message of your shop.
+
+  easyCredit offers no official way to disable the alert. So a new version of the easyCredit component can show the alert again. The connector does not measure the time from the click to the redirect. Keep `prepareCart` and your cart calls on the product page short.
+
+<a id="added-1-2-0"></a>
 
 ### Added
 
-- **Express checkout.** `POST /payments/express` creates the easyCredit transaction for the cart of the session without customer data or addresses, and `GET /payments/express/payment-method` tells the shop which express buttons to show. The payment is flagged with `easyCreditExpress` in a new payment custom type. A cart without shipping address gets the placeholder `{ "country": "DE" }` so it can get a shipping method; the connector removes it when the attempt ends without an order. A cart without shipping method gets the default matching one before the transaction is created, so the amount includes the shipping costs; the connector removes it too when the attempt ends, unless the shopper chose another method since. A cart the shop froze with `HardFreeze` without shipping method is refused with `400 ShippingMethodMissing`. For express, the connector derives `customerRelationship` from commercetools, including `logisticsServiceProvider` from the shipping method. See [Create Express Payment](docs/CreateExpressPayment.md).
-- **Express return.** `POST /payments/express/{paymentId}/return` takes over name, email, address and, if easyCredit sends one, the phone number onto the cart, sets the shipping method and updates the easyCredit transaction to a lower cart total. easyCredit rejects a higher total after its decision, so that ends the attempt with `400 AmountIncreaseNotPossible`. The shipping method is chosen before the cart changes, so a failure there leaves no customer data on the cart. An invoice address with another name than the shipping address ends the attempt with `400 AddressesUnmatched`. An update easyCredit does not answer, or answers with `5xx`, `408`, `409` or `429`, keeps the attempt for a retry. After an amount change the payment also holds the replaced `Authorization` transaction in `Failure`, so read the one that is not `Failure` (see [Get Payment](docs/GetPayment.md)). A transaction easyCredit no longer finds after 30 minutes ends the attempt with `400 TransactionExpired`, here and at authorization. For express payments, authorization ends an attempt whose easyCredit decision is no longer `POSITIVE`, refuses a cart that still holds the placeholder, checks that the cart has the easyCredit address, validates the cart again (limits and excluded items, also with an unchanged total) and updates the easyCredit transaction to a cart total that changed after the return. See [Express Return](docs/ExpressReturn.md) and [Authorize Payment](docs/AuthorizePayment.md#express-payments).
-- **Abandoned express attempts are ended.** Payment-method lookup and payment creation for the cart of the session end an express attempt that the shopper left without a callback and that still holds its placeholder address: the placeholder and the payment are removed. The lookup only ends attempts that easyCredit can no longer authorize; payment creation also ends an `OPEN` one and refuses a `PREAUTHORIZED` one with `400 PaymentInProgress`. See [Abandoned attempt](docs/CreateExpressPayment.md#abandoned-attempt).
-- **Merchant amount limits.** `INSTALLMENT_PAYMENT_MIN_AMOUNT`, `INSTALLMENT_PAYMENT_MAX_AMOUNT`, `BILL_PAYMENT_MIN_AMOUNT` and `BILL_PAYMENT_MAX_AMOUNT` can narrow the easyCredit order value limits for each payment type. They never extend them. They apply to the checkout availability, to payment creation, to the check after a payment type switch and to the widget. The connector ignores invalid values and ranges that do not overlap, and logs a warning. To apply the limits to the widget, deploy the processor and the enabler from the same build. See [Merchant amount limits](docs/GetPaymentMethod.md#merchant-amount-limits).
-- **Express button.** The enabler has a new component, `createExpressButtonBuilder()`. It renders the `easycredit-express-button` web component on the product page or the cart and starts `POST /payments/express` when the shopper clicks it. On the product page, the shop must pass `prepareCart`, which returns the checkout session ID of the cart that holds the product. Without it, the button is not rendered. `mount()` resolves to `false` when no button is rendered, so the shop can hide the container. `onError` gets an `ExpressButtonError` (`{ statusCode?, errors: [{ code, message }], cause? }`). An error body of the processor passes through. Anything else gets the code `UnexpectedResponse` or `ExpressInitFailed` and a fixed German message. See [Errors](docs/WebComponents.md#errors). On the product page, the button uses the payment types of `GET /operations/widget-enabled`. On the cart, it keeps a payment type only if `GET /payments/express/payment-method` answers `200`. `GET /operations/widget-enabled` also returns `expressButtonEnabled` and `expressButtonVisibility`. See [Express button component](docs/WebComponents.md#express-button-component).
-- **Express button on the product page.** The button option `productTypeId` (PDP only) makes the button drop the payment types that exclude the product type. `GET /operations/widget-enabled` accepts `?productTypeId=<uuid>` for this (`400` for a value that is not a UUID). A failed or slow lookup hides the types that have configured exclusions. Without `productTypeId`, the button logs a warning and shows the types unfiltered, so an excluded type fails on click. On the product page, the button also drops a payment type when the amount is outside its [merchant amount limits](docs/GetPaymentMethod.md#merchant-amount-limits). The new `setAmount(amount)` changes the amount of a mounted product page button without a new `mount()` and resolves to `true` if a button is shown. On the cart it rejects. The component also swallows the alert that easyCredit shows 10 seconds after an accept, so the shopper sees only one error message. Deploy the processor and the enabler from the same build. An older processor ignores `productTypeId`, and the click then fails for an excluded product. See [Set the amount on the product page](docs/WebComponents.md#set-the-amount-on-the-product-page).
-- **Express button width.** The button option `fullWidth` makes the button fill the width of its container, for example to match the width of the add-to-cart button. The component sets it on every element it renders. An older enabler ignores the option, and the button keeps the fixed width. See [Options](docs/WebComponents.md#options).
-- **Express button render.** `mount()` and `setAmount()` resolve when the easyCredit button has rendered, at most 5 seconds after the configuration has loaded. The new button stays hidden, and the old one stays, until then. A shop can show its placeholder until `mount()` resolves and does not need to wait for the easyCredit component itself. If the easyCredit script that the enabler added fails to load, the button is removed and the promise resolves `false`. An overtaken `mount()` or `setAmount()` resolves with the result of the latest one, so a shop can apply every result without a run counter. After a failed start, the button is still replaced at once. For an amount of 0 or less, no button is rendered and no request is sent. `mount()` also accepts the container element. See [Mount and click behavior](docs/WebComponents.md#mount-and-click-behavior).
-- **Widget visibility per page.** The new setting `WIDGET_VISIBILITY` (`PDP_AND_CART`, `PDP` or `CART`) decides if the widget shows on the product page, in the cart or on both. `WIDGET_ENABLED` stays the main switch. Existing installations need no change: the default `PDP_AND_CART` keeps the current behaviour. The widget accepts an optional `placement` (`PDP` or `CART`). Without it, the widget guesses from the page path: `/cart` and `/checkout`, also after a locale such as `/de/cart`, are cart, every other path is PDP. Shops with other cart routes must pass `placement`. See [Placement](docs/WebComponents.md#placement).
-- **Checkout alert.** The checkout component has a new option, `alert`. It shows a text in the easyCredit alert layout above the checkout component, and the shopper can still start the payment. The component ignores it when the payment-method check returns an error. An older enabler ignores the option, so deploy the processor and the enabler from the same build. The enabler now also escapes the attribute values that it renders in the checkout and summary components. See [Alert](docs/WebComponents.md#alert).
-- **Capture on shipment state.** With `CAPTURE_TRIGGER=CT_SHIPMENT_STATE`, the connector captures the easyCredit payment when an order's `shipmentState` changes to `Shipped`. The post-deploy script registers an API Extension on orders for this. A failed capture never blocks the order update: the payment field `easyCreditCaptureError` holds the reason and the order's `paymentState` becomes `Failed`, unless the capture is still running after 7 seconds. Orders shipped before the switch are not captured. See [Capture on shipment state](docs/CapturePayment.md#capture-on-shipment-state).
+- **Express checkout.** `POST /payments/express` starts an easyCredit payment for the cart of the session. The payment starts without customer data or addresses. `GET /payments/express/payment-method` tells the shop which express buttons to show. See [Create Express Payment](docs/CreateExpressPayment.md).
+- **Express return.** `POST /payments/express/{paymentId}/return` copies the customer data and the address from easyCredit to the cart. The endpoint also sets the shipping method and syncs a lower cart total. Authorization checks express payments again. See [Express Return](docs/ExpressReturn.md) and [Authorize Payment](docs/AuthorizePayment.md#express-payments).
+- **Abandoned express attempts are ended.** Two calls end an express attempt that the shopper left without a callback. These calls are the payment-method lookup and the payment creation for the cart of the session. See [Abandoned attempt](docs/CreateExpressPayment.md#abandoned-attempt).
+- **Merchant amount limits.** `*_MIN_AMOUNT` and `*_MAX_AMOUNT` narrow the easyCredit order value limits for each payment type, also for the widget and the express button. See [Merchant amount limits](docs/GetPaymentMethod.md#merchant-amount-limits).
+- **Express button.** The new enabler component `createExpressButtonBuilder()` renders the `easycredit-express-button` web component on the product page or the cart. On a click, the button starts `POST /payments/express`. See [Express button component](docs/WebComponents.md#express-button-component).
+- **Express button on the product page.** The option `productTypeId` hides the payment types that exclude the product. `setAmount(amount)` changes the amount without a new `mount()`. See [Which payment types the button shows](docs/WebComponents.md#which-payment-types-the-button-shows) and [Set the amount on the product page](docs/WebComponents.md#set-the-amount-on-the-product-page).
+- **Express button width.** The option `fullWidth` makes the button fill the width of its container. An older enabler ignores this option. See [Options](docs/WebComponents.md#options).
+- **Express button render.** `mount()` and `setAmount()` resolve `true` in two cases: when the easyCredit button has rendered, or 5 seconds after the component added the button without a render. In the second case, the button still shows when the easyCredit script arrives later. The methods resolve `false` when no button shows. See [Mount and click behavior](docs/WebComponents.md#mount-and-click-behavior).
+- **Widget visibility per page.** `WIDGET_VISIBILITY` (`PDP_AND_CART` default, `PDP` or `CART`) selects where the widget shows. The widget also accepts an optional `placement`. The default keeps the current behavior. See [Placement](docs/WebComponents.md#placement).
+- **Checkout alert.** The new checkout component option `alert` shows a text above the component. The enabler now also escapes the attribute values of the checkout and summary components. See [Alert](docs/WebComponents.md#alert).
+- **Capture on shipment state.** With `CAPTURE_TRIGGER=CT_SHIPMENT_STATE`, the connector captures the payment when the order changes to `Shipped`. The post-deploy script registers an API Extension on order updates for this. A failed capture does not stop the order update. See [Capture on shipment state](docs/CapturePayment.md#capture-on-shipment-state).
+
+<a id="changed-1-2-0"></a>
 
 ### Changed
 
-- **Breaking: a missing scope on capture and refund returns `403`.** A valid token without `manage_payments`, `manage_checkout_payment_intents` or `manage_project` now gets `403 insufficient_scope` instead of `401 invalid_token`. `fields.validAuthorities` still lists the accepted scopes. A missing, not valid or expired token still gets `401 invalid_token`. If your back office or BFF handles the `401` of capture or refund, also handle the `403`. See [Refund Payment](docs/RefundPayment.md) and [Capture Payment](docs/CapturePayment.md).
-- **Capture API records errors.** `POST /payments/{paymentId}/capture` writes a failed capture into the new payment custom field `easyCreditCaptureError` and clears it on success. A payment without a custom type gets the type from `PAYMENT_CUSTOM_TYPE_KEY` for this. A capture booking that EC fails later is written there by the notification. The post-deploy script adds the field to the payment custom type. Express does not need it, so express keeps working until the next deployment.
-- **Widget mount.** `mount()` of the widget now returns `Promise<boolean>`: `true` when the widget has rendered, at most 5 seconds after the configuration has loaded, and `false` when no widget shows. Before, it resolved `undefined` before the easyCredit component had rendered. A new mount replaces the widget of an earlier mount in the same container instead of adding a second one, and other content of the container stays. If two mounts of the same container overlap, only the one that started last changes the container, and the earlier one resolves with its result. For an amount of 0 or less, no widget is rendered and no request is sent. `mount()` also accepts the container element. A shop no longer needs to clear the container or wait for the easyCredit component. See [Widget component](docs/WebComponents.md#widget-component).
-- **Cart freeze at authorization.** Create Payment and Create Express Payment no longer freeze the cart. The shopper can change the cart while the easyCredit page is open and after leaving it with the browser Back button; before, every line item change of that cart failed until the shop called the cancel webhook. [Authorize Payment](docs/AuthorizePayment.md#workflow) now freezes the cart before its checks and validates it again for every payment type (limits, excluded items, addresses, currency), also for `INSTALLMENT_PAYMENT`. A cart changed after the easyCredit page fails the payment, for example with `400 AmountMismatch`, and is unfrozen. This includes line items that differ from the ones easyCredit holds (SKU, quantity, unit price) at the same total; the shopper starts the easyCredit payment again. If a check fails with an error a retry can heal, the transaction stays `Initial` and the cart is unfrozen again. Once the authorization request is sent, the cart stays frozen. If that request fails and easyCredit does not authorize the attempt, the next Create Payment for the cart unfreezes it. The connector marks its own freeze in the new transaction field `easyCreditCartFrozen`, and the authorization request in `easyCreditAuthorizationSent`, so that a parallel authorize call does not unfreeze the cart while the request is out. Run the post-deploy script before this version takes traffic. A cart the shop froze keeps its freeze. The cancel webhook is no longer required to unblock the cart when the shopper switches to another payment method, but still ends the attempt. See [Cart freeze](docs/CreatePayment.md#cart-freeze).
-- `paymentSwitchPossible` is `true` only when both payment types are on. Before, `BILL_PAYMENT_ENABLED=1` was enough, so with `INSTALLMENT_PAYMENT_ENABLED=0` a shopper could switch to installment on the easyCredit page, and the connector then failed the payment. Shops with only pay by invoice now get no switch offer. See [Switching on the easyCredit page](docs/CreatePayment.md#switching-on-the-easycredit-page).
-- The cancel webhook keeps the cart frozen while another easyCredit payment on it is `Success` and waits for its order. Before, it unfroze the cart when no other attempt was `Initial` or `Pending`. See [Cancel Payment](docs/CancelPayment.md).
-- **Address check at authorization.** For a regular payment, authorization now refuses a cart whose billing or shipping address, including the name, changed after the easyCredit payment was created. Create Payment stores a hash of the addresses it sends to easyCredit in the new transaction field `easyCreditAddressHash`, and authorization compares the cart with it. The connector does not compare with the address easyCredit holds, because easyCredit can correct an address, for example the postal code. On a change, the connector sends no authorization request, sets the transaction to `Failure`, unfreezes the cart and returns `400 AddressChangedAfterApproval`. Express payments keep their own address check. Shops should handle `400 AddressChangedAfterApproval` from authorize: send the shopper back to the payment step and show the error `message`. See [Show the payment methods](docs/CommercetoolsFrontendIntegration.md#show-the-payment-methods). A shop that does not handle it creates no order, as for any other `4xx`. The connector checks the address only before the authorization request, so do not let the shopper change it from placing the order until the order exists, see [Authorize and create the order](docs/CommercetoolsFrontendIntegration.md#authorize-and-create-the-order). Payments created before the upgrade have no hash and are not checked. Run the post-deploy script before this version takes traffic, so the transaction type has the new field. See [Authorize Payment](docs/AuthorizePayment.md#workflow).
-- **Breaking for shops that let the shopper change the address after Create Payment**, for example on a review page after the easyCredit page. These orders now fail at authorization with `400 AddressChangedAfterApproval`. Before, the connector authorized them with an address easyCredit did not approve. See [Show the payment methods](docs/CommercetoolsFrontendIntegration.md#show-the-payment-methods).
+- **Breaking: a missing scope on capture and refund returns `403`.** See [Breaking changes in 1.2.0](#breaking-changes-in-120), [Capture Payment](docs/CapturePayment.md) and [Refund Payment](docs/RefundPayment.md).
+- **Widget mount.** `mount()` of the widget now resolves `true` or `false`, see [Breaking changes in 1.2.0](#breaking-changes-in-120). A new mount replaces the widget of an earlier mount in the same container. So the shop no longer needs to clear the container, see [Widget component](docs/WebComponents.md#widget-component).
+- **Cart freeze at authorization.** Create Payment and Create Express Payment no longer freeze the cart. Authorize Payment freezes and checks the cart, see [Breaking changes in 1.2.0](#breaking-changes-in-120) and [Cart freeze](docs/CreatePayment.md#cart-freeze).
+- `paymentSwitchPossible` is `true` only when both payment types are on, see [Breaking changes in 1.2.0](#breaking-changes-in-120) and [Switching on the easyCredit page](docs/CreatePayment.md#switching-on-the-easycredit-page).
+- Browsers can cache the CORS preflight of the processor for 2 hours (`Access-Control-Max-Age: 7200`), so fewer `OPTIONS` requests reach the processor.
+- The cancel webhook keeps the cart frozen while another easyCredit payment on the cart is `Success` and waits for its order. See [Cancel Payment](docs/CancelPayment.md).
+- **Capture errors on the payment.** A failed capture writes the error into the new payment custom field `easyCreditCaptureError`: from the capture API, from capture on shipment state and from a `FAILED` booking notification. A successful capture call clears the field. A payment without a custom type gets the payment custom type for this. See [Capture error field](docs/CapturePayment.md#capture-error-field).
+- **Address check at authorization.** For a regular payment, authorization refuses a cart if the billing or shipping address changed after Create Payment. The response is `400 AddressChangedAfterApproval`, see [Breaking changes in 1.2.0](#breaking-changes-in-120) and [Authorize Payment](docs/AuthorizePayment.md#workflow).
+
+<a id="configuration-1-2-0"></a>
 
 ### Configuration
 
-- `EXPRESS_BUTTON_ENABLED` (default `0`) shows the express button. It is independent of `WIDGET_ENABLED`. `EXPRESS_BUTTON_VISIBILITY` (`PDP_AND_CART` default, `PDP` or `CART`) selects where it shows. Both control the button only. The express endpoints are not gated by them.
-- `PAYMENT_CUSTOM_TYPE_KEY` (default `easy-credit-payment`) names the payment custom type for express payments and for the capture error field `easyCreditCaptureError`. The post-deploy script creates or extends it, so run it before the first express payment. Until then, the express endpoints return `503 ExpressNotConfigured`; the regular checkout is not affected.
-- `REDIRECT_ALLOWED_HOSTS` (optional) limits the hosts of the shop's redirect links for regular and express payments; other links return `400 InvalidField`. Without it, regular links are not checked, as before. See [Redirect links](docs/CreatePayment.md#redirect-links).
-- `CAPTURE_TRIGGER` (`API` default, or `CT_SHIPMENT_STATE`) selects what starts the capture. `CT_SHIPMENT_STATE` needs the `manage_extensions` scope. With `API`, the post-deploy script deletes the extension if it exists. Keep `manage_extensions` for the first deploy after a switch back to `API`: without it the extension stays and the deploy does not fail. A deployment that never used `CT_SHIPMENT_STATE` does not need the scope.
-- The optional `view_customers` scope lets express payments send the account creation date as `customerSince`. Without it, a logged-in express customer's `customerSince` is the date of their first order.
+- `EXPRESS_BUTTON_ENABLED` (default `0`) activates the express button. `EXPRESS_BUTTON_VISIBILITY` (default `PDP_AND_CART`) selects where the button shows. See [Configure processor settings](processor/README.md#configure-processor-settings).
+- `PAYMENT_CUSTOM_TYPE_KEY` (default `easy-credit-payment`) names the payment custom type. The type holds the express flags and the capture error field. See [Configure processor settings](processor/README.md#configure-processor-settings).
+- `CAPTURE_TRIGGER` (`API` default, or `CT_SHIPMENT_STATE`) selects what starts the capture. `CT_SHIPMENT_STATE` needs the scope `manage_extensions`. See [Capture on shipment state](docs/CapturePayment.md#capture-on-shipment-state).
+- `REDIRECT_ALLOWED_HOSTS` (optional) limits the hosts of the redirect links of regular and express payments. See [Redirect links](docs/CreatePayment.md#redirect-links).
+- The optional `view_customers` scope lets express payments send the account creation date as `customerSince`. See [Customer relationship](docs/CreateExpressPayment.md#customer-relationship).
 
 ### Security
 
-- Express redirect links must be absolute `http` or `https` URLs without user name or password, whitespace, control characters or backslashes. A link such as `https://shop.example.com@evil.example` returns `400 InvalidField`. The checked link is the one stored and signed. This does not limit the host; set `REDIRECT_ALLOWED_HOSTS` for that.
-- Failed commercetools cart and payment updates are logged without the request body, which can contain the shopper's address and email. A failed cart update also drops the commercetools error message and keeps only code and field per error, as the message can quote the rejected value; this applies to its error response and log line as well.
+- Express redirect links must always be absolute `http` or `https` URLs without user name or password. This rule also applies if `REDIRECT_ALLOWED_HOSTS` is not set. See [Redirect links](docs/CreatePayment.md#redirect-links).
+- The connector logs failed commercetools cart and payment updates without the request body. The request body can contain the address and email of the shopper. For the dropped error message of a failed cart update, see [Breaking changes in 1.2.0](#breaking-changes-in-120).
+- Updated dependencies to fix npm audit findings, for example in `cross-spawn`, `ws` and `@fastify/static`.
 
 ## [1.1.0] - 2026-11-16
 
@@ -80,7 +236,7 @@ The processor and the enabler are two applications of one connector deployment. 
       - After a switch, the connector changes `paymentMethodInfo.method` and `paymentMethodInfo.name`.
       - If you set `BILL_PAYMENT_ENABLED` back to `0`, payments with `method` `BILL_PAYMENT` keep this value.
    9. **All shops. Select the deploy time.** Deploy at a time with few checkouts, so that few payments are in flight (see *In-flight payment* in [Terms](docs/CommercetoolsFrontendIntegration.md#terms)). This time has no fixed length. In the sandbox, easyCredit expired an open transaction about 30 minutes after the last action of the shopper. easyCredit does not document this value.
-2. **Deploy the processor and the enabler together.** Deploy release `1.1.0` to the existing deployment. Use the Connect API action [Redeploy](https://docs.commercetools.com/connect/deployments#redeploy) with `updateConnector: true`. This action updates the connector of the deployment to its latest published state. If you omit `configurationValues`, the existing configuration values do not change. The new settings of 1.1.0 are optional and have defaults, see [Configuration](#configuration). Do not set `skipScripts` to `true`, because the post-deploy script must run. The Merchant Center documentation describes **Redeploy** only for a failed installation.
+2. **Deploy the processor and the enabler together.** Deploy release `1.1.0` to the existing deployment. Use the Connect API action [Redeploy](https://docs.commercetools.com/connect/deployments#redeploy) with `updateConnector: true`. This action updates the connector of the deployment to its latest published state. If you omit `configurationValues`, the existing configuration values do not change. The new settings of 1.1.0 are optional and have defaults, see [Configuration](#configuration-1-1-0). Do not set `skipScripts` to `true`, because the post-deploy script must run. The Merchant Center documentation describes **Redeploy** only for a failed installation.
    - **Public connector from the Connect marketplace:** Redeploy is sufficient.
    - **Organization connector:** first set the release tag of 1.1.0 with the action [Set Repository](https://docs.commercetools.com/connect/connectors-staged#set-repository) and publish the connector again. Then redeploy. See [Update your Connector](https://docs.commercetools.com/connect/getting-started#update-your-connector).
 
@@ -150,6 +306,8 @@ The processor and the enabler are two applications of one connector deployment. 
 - **Examine old successful captures if their result is not certain.** Earlier versions could set failed capture bookings to `Success`. The upgrade does not correct these records. You cannot capture these payments again through the API. Reconcile them with the merchant portal.
 - **Monitor the authorization warnings.** Examine `EASYCREDIT_AUTHORIZED_CT_NOT_SUCCESS` and `EASYCREDIT_AUTHORIZATION_SENT_ATTEMPT_DISCARDED`. easyCredit possibly authorized a payment that commercetools did not record as successful. The connector does not void this payment automatically. See [authorization errors](docs/AuthorizePayment.md#error-responses).
 
+<a id="added-1-1-0"></a>
+
 ### Added
 
 - **Pay by invoice (`BILL_PAYMENT`).** Pay by invoice is available next to installment. It is for private customers with German addresses, where the billing address and the shipping destinations match. It supports capture and full, partial and repeated refunds. Refunds before capture are also possible. Pay by invoice stays disabled until `BILL_PAYMENT_ENABLED=1` and easyCredit activates it. See [payment availability](docs/GetPaymentMethod.md#payment-type-availability).
@@ -158,6 +316,8 @@ The processor and the enabler are two applications of one connector deployment. 
 - **Installment interest details.** Authorization transactions store `easyCreditInterest` and `easyCreditTotalValue` when these values are available. After a switch to invoice, the connector removes these fields.
 - **Optional wait for authorization.** Set `waitForAuthorization: true` to wait for the easyCredit authorization and the commercetools `Success`. The easyCredit requests and the polling share a 30-second budget. If the confirmation is still pending at the end of the budget, the API returns `504 AuthorizationTimeout`. See [Authorize Payment](docs/AuthorizePayment.md).
 - **Checkout support for the two methods.** The checkout, label and summary components accept `paymentType`. The optional `CheckoutComponent.isAvailable()` helps the shop decide which methods to show. One page can have more than one checkout component. The widget can show the two methods. See [Web Components](docs/WebComponents.md).
+
+<a id="changed-1-1-0"></a>
 
 ### Changed
 
@@ -200,6 +360,8 @@ The processor and the enabler are two applications of one connector deployment. 
 - Before the connector creates the easyCredit transaction, the address validation finds these problems: missing billing details and invalid postal codes (`400 InvalidAddress`), and differences in `additionalStreetInfo`. Payment-method lookup uses the same checks.
 - Each checkout component now handles only the submissions from its own easyCredit element.
 - easyCredit errors that are not JSON keep their HTTP status. Before, they became `500`.
+
+<a id="configuration-1-1-0"></a>
 
 ### Configuration
 
