@@ -147,6 +147,7 @@ Other details:
       const checkoutComponent = checkoutBuilder.build({
         cartId: cartId,
         paymentType: 'INSTALLMENT_PAYMENT', // optional, 'INSTALLMENT_PAYMENT' (default) or 'BILL_PAYMENT'
+        // alert: 'Text above the checkout', // optional, see Alert
         redirectLinks: {
           urlSuccess: window.location.origin + window.location.pathname + '?step=3',
           urlCancellation: window.location.origin + window.location.pathname + '?step=2&status=cancelled',
@@ -208,6 +209,14 @@ Other details:
 - You do not have to disable an option that shows an alert. If the shopper submits that form, the processor refuses the payment with the same error, and the component calls `onError`.
 - Each `isAvailable()` and `mount()` call asks the processor for the current cart state.
 - If the cart total, an address or the cart ID changes, call `isAvailable()` again. If it returns `false`, hide the payment option and clear the label and widget containers that you mounted before. Also clear the containers before you mount an available option again. Then the container holds no outdated content.
+
+#### Alert
+
+- The option `alert` (string) shows a text in the easyCredit alert layout above the checkout component, for example after the processor refused an authorization. The shopper can still start the payment again.
+- The component renders the alert as its own `easycredit-checkout` element, because easyCredit hides the submit button of an element that has an alert. Only the second element submits the payment.
+- The alert is ignored when the payment-method check returns an error. The error message of the processor is shown instead. If the payment type is hidden, nothing is rendered.
+- The component escapes `alert` and all other attribute values, so you can pass an error message as it is.
+- An older enabler ignores the option, so deploy the processor and the enabler from the same build.
 
 #### Compatibility
 

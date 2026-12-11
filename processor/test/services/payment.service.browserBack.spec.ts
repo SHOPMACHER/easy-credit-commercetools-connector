@@ -34,7 +34,13 @@ jest.mock('../../src/commercetools/shippingMethod.commercetools');
 type AnyFn = (...args: any[]) => any;
 type Action = Record<string, any>;
 type Store = { cart: Record<string, any>; payments: Map<string, Record<string, any>> };
-type ECTransaction = { status: string; orderValue: number; items: unknown[]; shippingAddress?: unknown };
+type ECTransaction = {
+  status: string;
+  orderValue: number;
+  items: unknown[];
+  shippingAddress?: unknown;
+  invoiceAddress?: unknown;
+};
 
 const INSTALLMENT = ECTransactionPaymentType.ECTransactionInstallmentPayment;
 const redirectLinks = {
@@ -235,6 +241,9 @@ beforeEach(() => {
       status: 'OPEN',
       orderValue: body.orderDetails.orderValue,
       items: body.orderDetails.shoppingCartInformation,
+      // Regular payments send the addresses at create, express payments get them on the easyCredit page.
+      shippingAddress: body.orderDetails.shippingAddress,
+      invoiceAddress: body.orderDetails.invoiceAddress,
     });
     return {
       technicalTransactionId,
@@ -256,7 +265,7 @@ beforeEach(() => {
           orderId: 'order',
           shoppingCartInformation: tx.items,
           shippingAddress: tx.shippingAddress,
-          invoiceAddress: tx.shippingAddress,
+          invoiceAddress: tx.invoiceAddress ?? tx.shippingAddress,
         },
       },
     };

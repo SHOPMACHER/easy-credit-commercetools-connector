@@ -6,7 +6,7 @@ import {
   PaymentType,
   WebComponentOptions,
 } from '../types/main';
-import { findElement, importEasyCreditScript } from '../utils/app.utils.ts';
+import { escapeAttribute, findElement, importEasyCreditScript } from '../utils/app.utils.ts';
 import { assertPaymentType, DEFAULT_PAYMENT_TYPE, toWebComponentPaymentType } from '../utils/payment-type.utils.ts';
 
 // Errors that mean the payment type can't be offered at all, so the option is hidden instead of showing an alert.
@@ -100,7 +100,10 @@ export class ECCheckoutComponent implements CheckoutComponent {
     const element = findElement(selector);
     element.insertAdjacentHTML('beforeend', this.generateTemplate(response));
     // Scoped to this component's container, as installment and bill payment can be mounted on the same page.
-    element.querySelector('easycredit-checkout')?.addEventListener('submit', this.submit.bind(this));
+    // The alert element, if any, is not the one that submits.
+    element
+      .querySelector('easycredit-checkout:not([data-ec-alert])')
+      ?.addEventListener('submit', this.submit.bind(this));
   }
 
   async submit(): Promise<void> {
@@ -174,15 +177,25 @@ export class ECCheckoutComponent implements CheckoutComponent {
     }
 
     const errorMessage = errorMessages.join(' ').trim();
+    const attributes = (alert: string, withAmount: boolean) =>
+      [
+        withAmount ? `amount="${escapeAttribute(String(amount))}"` : '',
+        `webshop-id="${escapeAttribute(webShopId)}"`,
+        'is-active="true"',
+        `payment-type="${escapeAttribute(toWebComponentPaymentType(this.paymentType))}"`,
+        `alert="${escapeAttribute(alert)}"`,
+      ]
+        .filter(Boolean)
+        .join(' ');
 
-    return `
-      <easycredit-checkout 
-        amount="${amount}" 
-        webshop-id="${webShopId}" 
-        is-active="true" 
-        payment-type="${toWebComponentPaymentType(this.paymentType)}"
-        alert="${errorMessage}" 
-      />
-    `;
+    // The checkout element hides its submit button while it has an alert, so a second element carries the
+    // alert. It has no amount, so easyCredit renders only the alert box. Explicit closing tags keep the two
+    // custom elements siblings.
+    const alertElement =
+      this.checkoutComponentOptions.alert && !isErrorResponse(response)
+        ? `<easycredit-checkout data-ec-alert ${attributes(this.checkoutComponentOptions.alert, false)}></easycredit-checkout>`
+        : '';
+
+    return `${alertElement}<easycredit-checkout ${attributes(errorMessage, true)}></easycredit-checkout>`;
   }
 }

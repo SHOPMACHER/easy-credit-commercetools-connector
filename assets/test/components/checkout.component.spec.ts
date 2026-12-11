@@ -5,10 +5,23 @@ import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals
 import { findElement, importEasyCreditScript } from '../../src/utils/app.utils';
 
 // Mock the imported utility functions
-jest.mock('../../src/utils/app.utils');
+jest.mock('../../src/utils/app.utils', () => ({
+  ...jest.requireActual<typeof import('../../src/utils/app.utils')>('../../src/utils/app.utils'),
+  findElement: jest.fn(),
+  importEasyCreditScript: jest.fn(),
+}));
 
 // @ts-expect-error: Mock fetch globally
 fetch = jest.fn() as jest.Mock;
+
+const mockPaymentMethodResponse = (body: unknown) =>
+  (fetch as jest.Mock).mockImplementation(async () =>
+    Promise.resolve({
+      ok: true,
+      // @ts-expect-error test
+      json: jest.fn().mockResolvedValue(body),
+    }),
+  );
 
 const billAvailableResponse = (amount = 100) => ({
   webShopId: 'shop-id',
@@ -197,14 +210,6 @@ describe('ECCheckoutComponent', () => {
   });
 
   describe('bill payment', () => {
-    const mockPaymentMethodResponse = (body: unknown) =>
-      (fetch as jest.Mock).mockImplementation(async () =>
-        Promise.resolve({
-          ok: true,
-          // @ts-expect-error test
-          json: jest.fn().mockResolvedValue(body),
-        }),
-      );
     const unavailableResponse = (code: string) => ({
       statusCode: 400,
       message: 'error',
@@ -245,7 +250,7 @@ describe('ECCheckoutComponent', () => {
 
       await component.mount('div');
 
-      expect(element.querySelector).toHaveBeenCalledWith('easycredit-checkout');
+      expect(element.querySelector).toHaveBeenCalledWith('easycredit-checkout:not([data-ec-alert])');
       expect(widget.addEventListener).toHaveBeenCalledWith('submit', expect.any(Function));
     });
 
@@ -563,5 +568,111 @@ describe('ECCheckoutComponent', () => {
         expect(fetch).toHaveBeenCalledTimes(3);
       },
     );
+  });
+
+  describe('alert option', () => {
+    let container: HTMLElement;
+
+    const mountWith = async (alert?: string) => {
+      component = new ECCheckoutComponent({
+        processorUrl: baseOptions.processorUrl,
+        sessionId: baseOptions.sessionId,
+        checkoutComponentOptions: { ...checkoutOptions, alert },
+      });
+      await component.mount('#container');
+    };
+
+    beforeEach(() => {
+      container = document.createElement('div');
+      (findElement as jest.Mock).mockReturnValue(container);
+      (importEasyCreditScript as jest.Mock).mockImplementation(() => {});
+    });
+
+    it('renders the alert in its own element above the checkout', async () => {
+      mockPaymentMethodResponse({ webShopId: 'shop-id', amount: 100 });
+
+      await mountWith('Adresse geändert');
+
+      expect(container.children).toHaveLength(2);
+      const [alertEl, checkoutEl] = Array.from(container.children);
+      expect(alertEl.tagName).toBe('EASYCREDIT-CHECKOUT');
+      expect(alertEl.getAttribute('alert')).toBe('Adresse geändert');
+      expect(alertEl.hasAttribute('data-ec-alert')).toBe(true);
+      expect(checkoutEl.getAttribute('amount')).toBe('100');
+      expect(checkoutEl.getAttribute('alert')).toBe('');
+    });
+
+    it('submits from the checkout element, not from the alert element', async () => {
+      mockPaymentMethodResponse({ webShopId: 'shop-id', amount: 100 });
+      await mountWith('Adresse geändert');
+      (fetch as jest.Mock).mockClear();
+      mockPaymentMethodResponse({ redirectUrl: 'https://redirect.com' });
+
+      const [alertEl, checkoutEl] = Array.from(container.children);
+      alertEl.dispatchEvent(new Event('submit'));
+      expect(fetch).not.toHaveBeenCalled();
+
+      checkoutEl.dispatchEvent(new Event('submit'));
+      expect(fetch).toHaveBeenCalledWith(`${baseOptions.processorUrl}/payments`, expect.anything());
+    });
+
+    it('lets a payment-method error win over the alert option', async () => {
+      mockPaymentMethodResponse({
+        statusCode: 400,
+        message: 'Excluded',
+        errors: [
+          { code: 'InstallmentPaymentExcludedItems', message: 'Not possible', fields: { webShopId: 'shop-id' } },
+        ],
+      });
+
+      await mountWith('Adresse geändert');
+
+      expect(container.children).toHaveLength(1);
+      expect(container.children[0].getAttribute('alert')).toBe('Not possible');
+    });
+
+    it('renders nothing for a hidden type even with an alert', async () => {
+      mockPaymentMethodResponse({
+        statusCode: 400,
+        message: 'n/a',
+        errors: [{ code: 'PaymentTypeNotAvailable', message: 'n/a', fields: { webShopId: 'shop-id' } }],
+      });
+
+      await mountWith('Adresse geändert');
+
+      expect(container.children).toHaveLength(0);
+    });
+
+    it('escapes the alert', async () => {
+      mockPaymentMethodResponse({ webShopId: 'shop-id', amount: 100 });
+      const alert = '"><img src=x onerror=1>';
+
+      await mountWith(alert);
+
+      expect(container.querySelector('img')).toBeNull();
+      expect(container.children[0].getAttribute('alert')).toBe(alert);
+    });
+
+    it('escapes processor messages', async () => {
+      const message = 'Der "Warenkorb" & mehr';
+      mockPaymentMethodResponse({
+        statusCode: 400,
+        message,
+        errors: [{ code: 'InstallmentPaymentExcludedItems', message, fields: { webShopId: 'shop-id' } }],
+      });
+
+      await mountWith();
+
+      expect(container.children[0].getAttribute('alert')).toBe(message);
+    });
+
+    it('renders one element without the option', async () => {
+      mockPaymentMethodResponse({ webShopId: 'shop-id', amount: 100 });
+
+      await mountWith();
+
+      expect(container.children).toHaveLength(1);
+      expect(container.children[0].hasAttribute('data-ec-alert')).toBe(false);
+    });
   });
 });

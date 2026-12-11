@@ -1,4 +1,5 @@
 import {
+  cartAddressHash,
   handleCancelPayment,
   handleCapturePayment,
   handleCreatePayment,
@@ -39,7 +40,7 @@ import {
   getSuccessTransaction,
   getTransaction,
 } from '../../src/utils/payment.utils';
-import { Errorx, MultiErrorx } from '@commercetools/connect-payments-sdk';
+import { Cart, Errorx, MultiErrorx } from '@commercetools/connect-payments-sdk';
 import {
   CTTransactionState,
   CTTransactionType,
@@ -51,6 +52,7 @@ import {
 import {
   getShippingAddress,
   getShippingDestinations,
+  mapAddress,
   mapCreatePaymentResponse,
   mapCTCartToCTPayment,
   mapCTCartToECPayment,
@@ -123,6 +125,12 @@ beforeEach(() => {
   // @ts-expect-error mocked
   (getPaymentTypesAvailability as jest.Mock).mockResolvedValue(allPaymentTypesAvailable);
   jest.mocked(getPaymentTypeExclusion).mockResolvedValue({ productTypeKeys: [], customLineItems: [] });
+  // The stored address hash needs the real mapping.
+  jest
+    .mocked(mapAddress)
+    .mockImplementation(
+      jest.requireActual<typeof import('../../src/utils/map.utils')>('../../src/utils/map.utils').mapAddress,
+    );
 });
 
 describe('Payment handlers', () => {
@@ -450,11 +458,14 @@ describe('Payment handlers', () => {
     });
 
     it('should create a payment and leave the cart Active for the authorization to freeze', async () => {
+      const address = { firstName: 'Erika', lastName: 'Mustermann', streetName: 'Hauptstrasse', streetNumber: '1' };
       const mockCart = {
         cartState: 'Active',
         lineItems: [],
         customLineItems: [],
         totalPrice: { currencyCode: 'EUR', centAmount: 1000 },
+        billingAddress: { ...address, postalCode: '48712', city: 'Gescher', country: 'DE' },
+        shippingAddress: { ...address, postalCode: '48712', city: 'Gescher', country: 'DE' },
       };
       const mockPayment = { id: 'payment123' };
       const mockECPayment = {
@@ -493,6 +504,26 @@ describe('Payment handlers', () => {
           .some(({ action }) => action === 'freezeCart'),
       ).toBe(false);
       expect(createPayment).toHaveBeenCalled();
+      // The authorize compares the cart addresses with this hash of the addresses sent to easyCredit.
+      expect(updatePayment).toHaveBeenCalledWith(mockPayment, [
+        expect.objectContaining({
+          action: 'addTransaction',
+          transaction: expect.objectContaining({
+            custom: expect.objectContaining({
+              fields: expect.objectContaining({
+                easyCreditAddressHash: expect.stringMatching(/^[0-9a-f]{16}:[0-9a-f]{16}$/),
+              }),
+            }),
+          }),
+        }),
+      ]);
+      // The hash is the one of the cart that was sent to easyCredit, and it covers the address values.
+      const sentCart = (mapCTCartToECPayment as jest.Mock).mock.calls[0][0] as Cart;
+      const stored = (updatePayment as jest.Mock).mock.calls
+        .flatMap((c) => c[1] as { action: string; transaction?: { custom?: { fields?: Record<string, unknown> } } }[])
+        .find(({ action }) => action === 'addTransaction')?.transaction?.custom?.fields?.easyCreditAddressHash;
+      expect(stored).toBe(cartAddressHash(sentCart));
+      expect(stored).not.toBe(cartAddressHash({ ...sentCart, billingAddress: undefined, shippingAddress: undefined }));
     });
 
     it('should handle failure of decisionOutcome and unfreeze a cart the shop froze', async () => {

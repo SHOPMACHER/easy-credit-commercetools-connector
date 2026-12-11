@@ -14,7 +14,7 @@ import { log } from '../../src/libs/logger';
 import { readConfiguration } from '../../src/utils/config.utils';
 import { getPaymentTypesAvailability } from '../../src/services/webshop.service';
 import { getPaymentTypeExclusion } from '../../src/services/paymentTypeRestriction.service';
-import { getShippingAddress, getShippingDestinations } from '../../src/utils/map.utils';
+import { getShippingAddress, getShippingDestinations, mapAddress } from '../../src/utils/map.utils';
 
 // What a shop sends in the regular create body; the connector passes it on unchanged.
 const shopRelationship = { customerStatus: 'NEW_CUSTOMER' as const, customerSince: '2024-01-01', numberOfOrders: 0 };
@@ -24,6 +24,12 @@ jest.mock('../../src/commercetools/cart.commercetools');
 // The cart release looks the cart up without throwing; the tests set the cart through getCartByPaymentId.
 beforeEach(() => {
   jest.mocked(findCartByPaymentId).mockImplementation((paymentId) => jest.mocked(getCartByPaymentId)(paymentId));
+  // The stored address hash needs the real mapping.
+  jest
+    .mocked(mapAddress)
+    .mockImplementation(
+      jest.requireActual<typeof import('../../src/utils/map.utils')>('../../src/utils/map.utils').mapAddress,
+    );
 });
 jest.mock('../../src/commercetools/payment.commercetools');
 jest.mock('../../src/client/easycredit.client');
