@@ -395,6 +395,7 @@ describe('Payment Mapping', () => {
           easyCreditTechnicalTransactionId: 'tech-1',
           easyCreditInterest: 17.05,
           easyCreditTotalValue: 267.05,
+          easyCreditAddressHash: '0123456789abcdef:fedcba9876543210',
           shopReference: 'ref-1',
         },
       },
@@ -410,7 +411,7 @@ describe('Payment Mapping', () => {
       });
     });
 
-    it('should copy every custom field except the interest fields', () => {
+    it('should copy every custom field except the interest fields and the address hash', () => {
       expect(mapPendingChargeTransaction(authorization).custom).toStrictEqual({
         type: { typeId: 'type', id: 'type-1' },
         fields: { easyCreditTechnicalTransactionId: 'tech-1', shopReference: 'ref-1' },

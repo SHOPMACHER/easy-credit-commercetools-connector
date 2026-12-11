@@ -1,13 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { Errorx } from '@commercetools/connect-payments-sdk';
-import { handleAuthorizeECPayment, handleAuthorizePayment, handleGetPayment } from '../../src/services/payment.service';
+import {
+  cartAddressHash,
+  handleAuthorizeECPayment,
+  handleAuthorizePayment,
+  handleGetPayment,
+} from '../../src/services/payment.service';
 import { findCartByPaymentId, getCartByPaymentId, updateCart } from '../../src/commercetools/cart.commercetools';
 import { getPaymentById, updatePayment } from '../../src/commercetools/payment.commercetools';
 import { initEasyCreditClient } from '../../src/client/easycredit.client';
 import { log } from '../../src/libs/logger';
 import { getPaymentTypesAvailability } from '../../src/services/webshop.service';
 import { getPaymentTypeExclusion } from '../../src/services/paymentTypeRestriction.service';
-import { getShippingAddress, getShippingDestinations } from '../../src/utils/map.utils';
+import { getShippingAddress, getShippingDestinations, mapAddress } from '../../src/utils/map.utils';
 
 jest.mock('../../src/commercetools/cart.commercetools');
 
@@ -84,6 +89,17 @@ const address = {
   country: 'DE',
 };
 
+// The address easyCredit returns for the transaction: mapAddress of `address`. The regular check does not read it.
+const ecAddress = {
+  address: 'Hauptstrasse 1',
+  additionalAddressInformation: '',
+  zip: '48712',
+  city: 'Gescher',
+  country: 'DE',
+  firstName: 'Erika',
+  lastName: 'Mustermann',
+};
+
 const buildCart = (cartState = 'Frozen', centAmount = 10000): TestCart => ({
   id: 'cart-1',
   cartState,
@@ -95,7 +111,16 @@ const buildCart = (cartState = 'Frozen', centAmount = 10000): TestCart => ({
 const ec = (status: string, orderValue = 100, paymentType = defaultMethod) => ({
   status,
   decision: { transactionId: 'ec-tx-1', orderValue, decisionOutcome: 'POSITIVE' },
-  transaction: { financingTerm: 12, paymentType, orderDetails: { orderValue, orderId: PAYMENT_ID } },
+  transaction: {
+    financingTerm: 12,
+    paymentType,
+    orderDetails: {
+      orderValue,
+      orderId: PAYMENT_ID,
+      invoiceAddress: { ...ecAddress },
+      shippingAddress: { ...ecAddress },
+    },
+  },
 });
 
 const setup = (opts: { state?: string; method?: string; txCents?: number; cart?: TestCart } = {}) => {
@@ -153,6 +178,9 @@ beforeEach(() => {
   mock(getShippingAddress)
     .mockReset()
     .mockImplementation((c: any) => c.shippingAddress);
+  mock(mapAddress).mockImplementation(
+    jest.requireActual<typeof import('../../src/utils/map.utils')>('../../src/utils/map.utils').mapAddress,
+  );
   mock(getShippingDestinations)
     .mockReset()
     .mockImplementation((c: any) => [c.shippingAddress]);
@@ -508,6 +536,23 @@ describe.each(['INSTALLMENT_PAYMENT', 'BILL_PAYMENT'])('payment type %s', (metho
         client.getPayment.mockResolvedValue(ec('PREAUTHORIZED'));
 
         await expect(handleAuthorizeECPayment(PAYMENT_ID)).rejects.toMatchObject({ code: 'AmountMismatch' });
+
+        expect(client.authorizePayment).not.toHaveBeenCalled();
+        expect(writes()).toEqual(['Failure']);
+        expect(cartActions()).toEqual([['freezeCart'], ['unfreezeCart']]);
+        expect(cart.cartState).toBe('Active');
+      });
+
+      it('fails a cart whose address changed after the approval and unfreezes it once', async () => {
+        setup({ cart: buildCart('Active') });
+        ctTxFields = { easyCreditAddressHash: cartAddressHash(cart as never) };
+        cart.billingAddress.streetName = 'Nebenstrasse';
+        applyCartState();
+        client.getPayment.mockResolvedValue(ec('PREAUTHORIZED'));
+
+        await expect(handleAuthorizeECPayment(PAYMENT_ID)).rejects.toMatchObject({
+          code: 'AddressChangedAfterApproval',
+        });
 
         expect(client.authorizePayment).not.toHaveBeenCalled();
         expect(writes()).toEqual(['Failure']);
@@ -1195,6 +1240,164 @@ describe.each(['INSTALLMENT_PAYMENT', 'BILL_PAYMENT'])('payment type %s', (metho
         expect(updatePayment).toHaveBeenCalledTimes(1);
       });
     });
+  });
+
+  describe('address check before the authorization request (regular payments)', () => {
+    let ecWith: ReturnType<typeof ec>;
+
+    // Same change on both sides, so the bill rules (billing equals shipping) still hold.
+    const setCart = (fields: Record<string, unknown>) => {
+      Object.assign(cart.billingAddress, fields);
+      Object.assign(cart.shippingAddress, fields);
+    };
+    // Create stores the hash of the addresses it sends to easyCredit.
+    const storeHashAtCreate = () => {
+      ctTxFields = { ...ctTxFields, easyCreditAddressHash: cartAddressHash(cart as never) };
+    };
+
+    const expectSent = async () => {
+      client.getPayment.mockResolvedValue(ecWith);
+      const err = await settle(handleAuthorizeECPayment(PAYMENT_ID));
+      expect(err).toBeUndefined();
+      expect(client.authorizePayment).toHaveBeenCalledTimes(1);
+      expect(writes()).toEqual(['Pending']);
+    };
+
+    const expectRefused = async () => {
+      client.getPayment.mockResolvedValue(ecWith);
+      const error = await handleAuthorizeECPayment(PAYMENT_ID).catch((e: unknown) => e);
+      expect(error).toMatchObject({ code: 'AddressChangedAfterApproval', httpErrorStatus: 400 });
+      expect(client.authorizePayment).not.toHaveBeenCalled();
+      expect(writes()).toEqual(['Failure']);
+      expect(updateCart).toHaveBeenCalledWith(expect.anything(), expect.arrayContaining([{ action: 'unfreezeCart' }]));
+    };
+
+    const expectChanged = (changed: string[]) =>
+      expect(log.warn).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({ cartId: 'cart-1', paymentId: PAYMENT_ID, changed }),
+      );
+
+    beforeEach(() => {
+      ecWith = ec('PREAUTHORIZED');
+      storeHashAtCreate();
+    });
+
+    it('sends the authorization request when the addresses are unchanged', async () => {
+      await expectSent();
+    });
+
+    it('refuses a billing-only change', async () => {
+      cart.billingAddress.streetName = 'Nebenstrasse';
+
+      await expectRefused();
+      expectChanged(['billing']);
+    });
+
+    it('refuses a shipping-only change', async () => {
+      cart.shippingAddress.postalCode = '48153';
+
+      await expectRefused();
+      expectChanged(['shipping']);
+    });
+
+    it('refuses a name-only change', async () => {
+      setCart({ firstName: 'Erik' });
+
+      await expectRefused();
+      expectChanged(['billing', 'shipping']);
+    });
+
+    it('refuses a cart without billing address', async () => {
+      delete (cart as Partial<TestCart>).billingAddress;
+
+      await expectRefused();
+      expectChanged(['billing']);
+    });
+
+    it('does not compare with the address easyCredit holds, which easyCredit may have corrected', async () => {
+      Object.assign(ecWith.transaction.orderDetails.invoiceAddress, { zip: '90471' });
+      Object.assign(ecWith.transaction.orderDetails.shippingAddress, { zip: '90471' });
+
+      await expectSent();
+    });
+
+    it('does not check a transaction created without the hash', async () => {
+      delete ctTxFields.easyCreditAddressHash;
+      setCart({ streetName: 'Nebenstrasse' });
+
+      await expectSent();
+    });
+
+    it('matches case and whitespace changes', async () => {
+      setCart({ city: '  GESCHER ', streetName: 'hauptstrasse' });
+
+      await expectSent();
+    });
+
+    it('matches a street split differently into name and number', async () => {
+      setCart({ streetName: 'Hauptstr. 5a', streetNumber: undefined });
+      storeHashAtCreate();
+      setCart({ streetName: 'Hauptstr.', streetNumber: '5a' });
+
+      await expectSent();
+    });
+
+    it('matches a city in another Unicode form', async () => {
+      setCart({ city: 'M\u00fcnster' }); // composed
+      storeHashAtCreate();
+      setCart({ city: 'Mu\u0308nster' }); // decomposed
+
+      await expectSent();
+    });
+
+    it('logs no address values', async () => {
+      cart.billingAddress.streetName = 'Nebenstrasse';
+
+      await expectRefused();
+
+      const logged = JSON.stringify(mock(log.warn).mock.calls);
+      expect(logged).not.toContain('Nebenstrasse');
+      expect(logged).not.toContain('Hauptstrasse');
+      expect(logged).not.toContain('Erika');
+    });
+
+    it('still refuses when failing the transaction errors', async () => {
+      cart.billingAddress.streetName = 'Nebenstrasse';
+      const write = mock(updatePayment).getMockImplementation() as AnyFn;
+      let failed = false;
+      mock(updatePayment).mockImplementation(async (paymentId, actions) => {
+        if (!failed && actions.some((a: { action: string }) => a.action === 'changeTransactionState')) {
+          failed = true;
+          throw new Error('ct down');
+        }
+        return write(paymentId, actions);
+      });
+      client.getPayment.mockResolvedValue(ecWith);
+
+      await expect(handleAuthorizeECPayment(PAYMENT_ID)).rejects.toMatchObject({
+        code: 'AddressChangedAfterApproval',
+      });
+
+      expect(failed).toBe(true);
+      expect(client.authorizePayment).not.toHaveBeenCalled();
+    });
+
+    it('compares the first shipping of a Multiple cart', async () => {
+      (cart as TestCart & { shippingMode: string }).shippingMode = 'Multiple';
+      mock(getShippingAddress).mockImplementation(() => ({ ...address, postalCode: '48153' }));
+
+      await expectRefused();
+      expectChanged(['shipping']);
+    });
+
+    if (method === 'BILL_PAYMENT') {
+      it('reports the address change before the bill rules', async () => {
+        cart.billingAddress.streetName = 'Nebenstrasse';
+
+        await expectRefused();
+      });
+    }
   });
 
   describe('handleAuthorizePayment (easyCredit callback)', () => {

@@ -1,4 +1,5 @@
 import {
+  EASYCREDIT_ADDRESS_HASH_FIELD,
   EASYCREDIT_BOOKING_STATUS_DONE,
   EASYCREDIT_BOOKING_STATUS_FAILED,
   EASYCREDIT_CONNECTOR_KEY,
@@ -229,19 +230,23 @@ export const mapAmountToCTTransactionAmount = (amount: number): Money => ({
   currencyCode: 'EUR',
 });
 
+const AUTHORIZATION_ONLY_FIELDS = [
+  EASYCREDIT_INTEREST_FIELD,
+  EASYCREDIT_TOTAL_VALUE_FIELD,
+  EASYCREDIT_ADDRESS_HASH_FIELD,
+];
+
 export const mapPendingChargeTransaction = (authorization: Transaction): TransactionDraft => ({
   type: CTTransactionType.Charge,
   state: CTTransactionState.Pending,
   amount: authorization.amount,
   interactionId: authorization.interactionId,
   timestamp: new Date().toISOString(),
-  // The interest fields belong to the Authorization transaction only.
+  // The interest fields and the address hash belong to the Authorization transaction only.
   custom: authorization.custom && {
     ...authorization.custom,
     fields: Object.fromEntries(
-      Object.entries(authorization.custom.fields).filter(
-        ([name]) => name !== EASYCREDIT_INTEREST_FIELD && name !== EASYCREDIT_TOTAL_VALUE_FIELD,
-      ),
+      Object.entries(authorization.custom.fields).filter(([name]) => !AUTHORIZATION_ONLY_FIELDS.includes(name)),
     ),
   },
 });

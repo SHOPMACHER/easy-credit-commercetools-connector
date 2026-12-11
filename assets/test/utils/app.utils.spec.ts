@@ -1,4 +1,4 @@
-import { findElement, importEasyCreditScript } from '../../src/utils/app.utils';
+import { escapeAttribute, findElement, importEasyCreditScript } from '../../src/utils/app.utils';
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 
 describe('importEasyCreditScript', () => {
@@ -167,5 +167,11 @@ describe('waitForEasyCreditElement', () => {
     document.querySelector('script#easy-credit')?.dispatchEvent(new Event('error'));
 
     await expect(waiting).resolves.toBe('failed');
+  });
+});
+
+describe('escapeAttribute', () => {
+  it('escapes ampersands, quotes and opening angle brackets', () => {
+    expect(escapeAttribute('a & "b" <c>')).toBe('a &amp; &quot;b&quot; &lt;c>');
   });
 });

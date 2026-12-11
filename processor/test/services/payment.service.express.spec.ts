@@ -153,6 +153,11 @@ const buildApp = async () => {
   return app;
 };
 
+const addedTransactionFields = () =>
+  (jest.mocked(updatePayment).mock.calls as unknown as [unknown, { action: string; transaction?: any }[]][])
+    .flatMap(([, actions]) => actions)
+    .find(({ action }) => action === 'addTransaction')?.transaction?.custom?.fields;
+
 describe('express payment creation', () => {
   let createECPaymentMock: jest.Mock;
   let getECPaymentMock: jest.Mock;
@@ -223,6 +228,8 @@ describe('express payment creation', () => {
       expect(transaction.orderDetails).not.toHaveProperty('invoiceAddress');
       expect(transaction.orderDetails).not.toHaveProperty('shippingAddress');
       expect(transaction.orderDetails).toEqual(expect.objectContaining({ orderValue: 500, orderId: 'payment123' }));
+      // The shopper enters the address on the easyCredit page; the authorize compares it with easyCredit instead.
+      expect(addedTransactionFields()).not.toHaveProperty('easyCreditAddressHash');
     });
 
     it('should send a guest without history and without asking commercetools', async () => {

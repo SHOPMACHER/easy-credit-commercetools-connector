@@ -30,8 +30,9 @@ import {
   PaymentTypeExclusion,
   PaymentTypesAvailability,
 } from '../types/payment.types';
-import { BaseAddress, PaymentUpdateAction, ShippingMethod } from '@commercetools/platform-sdk';
+import { Address, BaseAddress, PaymentUpdateAction, ShippingMethod } from '@commercetools/platform-sdk';
 import { CartUpdateAction } from '@commercetools/platform-sdk/dist/declarations/src/generated/models/cart';
+import { createHash } from 'node:crypto';
 import { log } from '../libs/logger';
 import {
   addressesUnmatchedError,
@@ -84,6 +85,7 @@ import {
 import { getMatchingShippingMethods } from '../commercetools/shippingMethod.commercetools';
 import { convertCentsToEur, eurToCents } from '../utils/app.utils';
 import {
+  EASYCREDIT_ADDRESS_HASH_FIELD,
   EASYCREDIT_AUTHORIZATION_POLL_INTERVAL_MS,
   EASYCREDIT_AUTHORIZATION_SENT_FIELD,
   EASYCREDIT_AUTHORIZATION_TIMEOUT_MS,
@@ -763,6 +765,7 @@ const createPaymentForCart = async (
             },
             fields: {
               easyCreditTechnicalTransactionId: ecPayment.technicalTransactionId,
+              ...addressHashField(cart, options),
             },
           },
         },
@@ -1632,6 +1635,14 @@ const expressAddressMismatchError = () =>
     httpErrorStatus: 400,
   });
 
+const addressChangedError = () =>
+  new Errorx({
+    code: 'AddressChangedAfterApproval',
+    message:
+      'Ihre Adresse wurde nach der Zahlungsfreigabe geändert. Bitte starten Sie die Zahlung mit easyCredit erneut.',
+    httpErrorStatus: 400,
+  });
+
 const noShippingMethodError = () =>
   new Errorx({
     code: 'NoShippingMethod',
@@ -1662,7 +1673,7 @@ const ADDRESS_FIELDS = [
   'lastName',
 ] as const;
 
-const normalize = (value: string): string => value.trim().replace(/\s+/g, ' ').toLowerCase();
+const normalize = (value: string): string => value.normalize('NFC').trim().replace(/\s+/g, ' ').toLowerCase();
 
 // Compared in the easyCredit format, so a street split differently into name and number still matches.
 const isSameAddress = (a: BaseAddress, b: BaseAddress): boolean => {
@@ -2065,6 +2076,45 @@ const assertExpressAddressOnCart = async (paymentId: string, cart: Cart, address
   }
 };
 
+// Regular payments: the authorize compares the cart with what create sent. easyCredit's own address can differ, as it
+// corrects addresses (for example the postal code), so it is not the reference.
+const addressHash = (address: Address | undefined): string =>
+  createHash('sha256')
+    .update(ADDRESS_FIELDS.map((field) => normalize(address ? mapAddress(address)[field] : '')).join('\n'))
+    .digest('hex')
+    .slice(0, 16);
+
+// Stored on the transaction at create as "<billing>:<shipping>".
+export const cartAddressHash = (cart: Cart): string =>
+  `${addressHash(cart.billingAddress)}:${addressHash(getShippingAddress(cart))}`;
+
+// Express payments get their address from easyCredit after create, so they carry no hash.
+const addressHashField = (cart: Cart, options: CheckoutOptions): Record<string, string> =>
+  options.express ? {} : { [EASYCREDIT_ADDRESS_HASH_FIELD]: cartAddressHash(cart) };
+
+// easyCredit approved the addresses sent at create, so a cart address changed since then refuses the authorization.
+// A transaction created before the hash existed has none and is not checked. Only the changed sides are logged.
+const assertAddressUnchanged = async (paymentId: string, cart: Cart, storedHash: string | undefined): Promise<void> => {
+  if (!storedHash) {
+    return;
+  }
+  const [billingHash, shippingHash] = storedHash.split(':');
+  const [currentBilling, currentShipping] = cartAddressHash(cart).split(':');
+  const changed = [
+    ...(currentBilling !== billingHash ? ['billing'] : []),
+    ...(currentShipping !== shippingHash ? ['shipping'] : []),
+  ];
+  if (changed.length) {
+    log.warn('The cart address changed after the easyCredit approval, the authorization was refused', {
+      cartId: cart.id,
+      paymentId,
+      changed,
+    });
+    await failTransactionQuietly(paymentId, CTTransactionState.Initial);
+    throw addressChangedError();
+  }
+};
+
 // Express only, before the amount check: the return must have set the easyCredit address, the cart must still carry it,
 // and a total changed since the return (shipping method, discount code) is synced like on the return.
 // The cart is validated even with the totals in sync: a shop that unfroze it may have swapped items at the same total.
@@ -2138,6 +2188,7 @@ const requestAuthorization = async (
   paymentType: ECTransactionPaymentType,
   deadline: number,
   express: boolean,
+  addressHashAtCreate: string | undefined,
 ): Promise<void> => {
   const owned = await freezeForAuthorization(paymentId, paymentType);
   let remaining: number;
@@ -2147,9 +2198,11 @@ const requestAuthorization = async (
       ? await prepareExpressAuthorization(paymentId, ecPayment, paymentType, deadline)
       : ecPayment;
     const cart = await assertAmountMatches(paymentId, checked, CTTransactionState.Initial);
+    // This is the cart the request is sent for; the address may have changed since the approval or the first check.
     if (express) {
-      // This is the cart the request is sent for; the address may have changed since the first check.
       await assertExpressAddressOnCart(paymentId, cart, getExpressAddress(checked));
+    } else {
+      await assertAddressUnchanged(paymentId, cart, addressHashAtCreate);
     }
     await assertCartRulesHold(paymentId, cart, paymentType);
     if (deadline - Date.now() <= 0) {
@@ -2241,6 +2294,7 @@ export const handleAuthorizeECPayment = async (paymentId: string, waitForAuthori
         paymentType,
         deadline,
         isExpressPayment(payment),
+        transaction.custom?.fields?.[EASYCREDIT_ADDRESS_HASH_FIELD] as string | undefined,
       );
     }
 

@@ -5,7 +5,11 @@ import { SummaryComponentOptions, WebComponentOptions } from '../../src/types/ma
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 
 // Mock the imported utility functions
-jest.mock('../../src/utils/app.utils');
+jest.mock('../../src/utils/app.utils', () => ({
+  ...jest.requireActual<typeof import('../../src/utils/app.utils')>('../../src/utils/app.utils'),
+  findElement: jest.fn(),
+  importEasyCreditScript: jest.fn(),
+}));
 
 // @ts-expect-error: Mock fetch globally
 fetch = jest.fn() as jest.Mock;
@@ -300,6 +304,52 @@ describe('ECSummaryComponent', () => {
           paymentType: 'BILL' as unknown as SummaryComponentOptions['paymentType'],
         }),
       ).toThrow('Invalid easyCredit paymentType "BILL"');
+    });
+  });
+
+  describe('attribute escaping', () => {
+    const decision = {
+      interest: 5,
+      totalValue: 105,
+      orderValue: 100,
+      decisionOutcome: 'APPROVED',
+      numberOfInstallments: 3,
+    };
+
+    const mountWithResponse = async (body: unknown) => {
+      (fetch as jest.Mock).mockImplementation(async () =>
+        Promise.resolve({
+          ok: true,
+          // @ts-expect-error test
+          json: jest.fn().mockResolvedValue(body),
+        }),
+      );
+      const container = document.createElement('div');
+      (findElement as jest.Mock).mockReturnValue(container);
+      await new ECSummaryComponent({
+        processorUrl: baseOptions.processorUrl,
+        sessionId: baseOptions.sessionId,
+        summaryComponentOptions,
+      }).mount('#selector');
+
+      return container.querySelector('easycredit-checkout') as Element;
+    };
+
+    it('round-trips a message with & and quotes through the attribute', async () => {
+      const message = 'Tom & "Jerry" <3';
+      const el = await mountWithResponse({
+        statusCode: 400,
+        message,
+        errors: [{ code: 'ERR', message }],
+      });
+
+      expect(el.getAttribute('alert')).toBe(message);
+    });
+
+    it('keeps the payment plan parseable', async () => {
+      const el = await mountWithResponse({ webShopId: 'shop123', amount: 100, status: 'success', decision });
+
+      expect(JSON.parse(el.getAttribute('payment-plan') as string)).toEqual(decision);
     });
   });
 });

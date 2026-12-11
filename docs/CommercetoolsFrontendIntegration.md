@@ -576,6 +576,8 @@ const PAYMENT_METHODS: Array<{ paymentType: PaymentType; elementId: string }> = 
 export async function mountPaymentMethods(
   enabler: WebComponent,
   checkoutOptions: Omit<CheckoutComponentOptions, 'paymentType'>,
+  // Optional. The alert goes only to the component of this payment type.
+  failed?: { alert: string; paymentType: PaymentType },
 ): Promise<Partial<Record<PaymentType, CheckoutComponent>>> {
   const [labelBuilder, checkoutBuilder] = await Promise.all([
     enabler.createLabelBuilder(),
@@ -589,7 +591,11 @@ export async function mountPaymentMethods(
     document.getElementById(`${elementId}-label`)?.replaceChildren();
     document.getElementById(elementId)?.replaceChildren();
 
-    const checkoutComponent = checkoutBuilder.build({ ...checkoutOptions, paymentType });
+    const checkoutComponent = checkoutBuilder.build({
+      ...checkoutOptions,
+      paymentType,
+      ...(failed?.paymentType === paymentType ? { alert: failed.alert } : {}),
+    });
 
     // An older component has no isAvailable(). Treat that as "not available".
     const isAvailable = (await checkoutComponent.isAvailable?.().catch(() => false)) ?? false;
@@ -614,11 +620,12 @@ export async function mountPaymentMethods(
 export async function showEasyCreditPaymentMethods(
   cartId: string,
   customer: EasyCreditCustomer,
+  failed?: { alert: string; paymentType: PaymentType },
 ): Promise<Partial<Record<PaymentType, CheckoutComponent>>> {
   const { sessionId } = await callAction<{ sessionId: string }>('cart/getEasyCreditSession');
   const enabler = await createEnabler(sessionId);
 
-  return mountPaymentMethods(enabler, getCheckoutOptions(cartId, customer));
+  return mountPaymentMethods(enabler, getCheckoutOptions(cartId, customer), failed);
 }
 ```
 
@@ -637,6 +644,8 @@ Run `showEasyCreditPaymentMethods` again when one of these values changes:
 - the cart ID
 
 **Addresses.** For both payment types, the billing address and the shipping address must be in Germany and identical, also in the e-mail and the phone number. For pay by invoice, this applies to every shipping address of the cart. Thus copy the e-mail and the phone of a guest to both addresses. For the list of fields, see [Payment type availability](./GetPaymentMethod.md#payment-type-availability).
+
+**Restart after an address change.** If the shopper changes an address after Create Payment, for example after the easyCredit approval, authorization refuses the cart with the error code `AddressChangedAfterApproval`. Send the shopper back to the payment step and call `showEasyCreditPaymentMethods` again. Pass the payment type that failed and the `message` of that error as the last argument. Only the component of that payment type gets the `alert`. The shopper then sees the message above the checkout component and can start the payment again. The sample in [Authorize and create the order](#authorize-and-create-the-order) shows the call. An address change that also changes the cart total, for example the shipping costs, returns `AmountMismatch` instead.
 
 `isAvailable()` tells you whether to show the option. Some errors show the option with an alert in the easyCredit form. Call `isAvailable()` before `mount()`. For the hidden and alert cases and the exceptions of `mount()`, see [Availability](./WebComponents.md#availability).
 
@@ -1274,6 +1283,8 @@ export function showEasyCreditReturnMessage(): void {
 
 The shop authorizes the payment when the shopper places the order. Create the order only after the authorization succeeds.
 
+**Lock the address.** From the moment the shopper places the order until the order exists, do not let the shopper change the billing or shipping address. commercetools accepts address updates on the frozen cart, and the connector checks the address only before it sends the authorization request. A later change ends in an order with another address than the one easyCredit approved.
+
 For an express checkout, call [Express Return](#express-return) first. Without it, authorize answers `400 ExpressAddressMissing`, see [Authorize Payment](./AuthorizePayment.md#express-payments).
 
 **Which payment to authorize.** Authorize the newest easyCredit payment of the cart: the one with the latest `createdAt`. A cart can also contain older attempts with a `Failure` transaction. Use `findNewestEasyCreditPayment` before the order exists (authorize, summary, cancel). Use `findUsedEasyCreditPayment` from [Find the used payment](#find-the-used-payment) after the authorization (capture, refund, order display).
@@ -1302,7 +1313,7 @@ const AUTHORIZE_TIMEOUT_MS = 6000;
 export type AuthorizeResult =
   | { status: 'authorized'; paymentId: string }
   | { status: 'pending' }
-  | { status: 'failed'; httpStatus: number; code?: string };
+  | { status: 'failed'; httpStatus: number; code?: string; message?: string };
 
 // Codes that do not change when you send the request again.
 const PERMANENT_5XX_CODES = ['PaymentTypeUnknown'];
@@ -1325,14 +1336,15 @@ async function authorize(processorUrl: string, token: string, paymentId: string)
     return { status: 'authorized', paymentId };
   }
 
-  const body = (await response.json().catch(() => ({}))) as { errors?: Array<{ code?: string }> };
+  const body = (await response.json().catch(() => ({}))) as { errors?: Array<{ code?: string; message?: string }> };
   const code = body.errors?.[0]?.code;
+  const message = body.errors?.[0]?.message;
 
   if (response.status >= 500 && !PERMANENT_5XX_CODES.includes(code ?? '')) {
     return { status: 'pending' };
   }
 
-  return { status: 'failed', httpStatus: response.status, code };
+  return { status: 'failed', httpStatus: response.status, code, message };
 }
 
 export async function authorizeEasyCreditPayment(request: Request, actionContext: ActionContext): Promise<Response> {
@@ -1356,11 +1368,15 @@ export async function authorizeEasyCreditPayment(request: Request, actionContext
 ```ts
 // Browser. File easycredit-place-order.ts. Call this when the shopper places the order.
 // Copy the type AuthorizeResult into your storefront if it cannot import it from the extension.
+import type { PaymentType } from '@shopmacher/easy-credit-commercetools-component';
 import type { AuthorizeResult } from './authorizeEasyCreditPayment';
 
 const MAX_ATTEMPTS = 6;
 
-export async function placeEasyCreditOrder(): Promise<void> {
+// paymentType: the payment type of the easyCredit payment. After a switch on the easyCredit page, this is the
+// final type: read the payment again and pass isInvoice(payment) ? 'BILL_PAYMENT' : 'INSTALLMENT_PAYMENT'.
+// paymentMethodInfo.method is `easycredit` for installment, not INSTALLMENT_PAYMENT.
+export async function placeEasyCreditOrder(paymentType: PaymentType): Promise<void> {
   let result = await callAction<AuthorizeResult>('cart/authorizeEasyCreditPayment');
 
   for (let attempt = 1; result.status === 'pending' && attempt < MAX_ATTEMPTS; attempt++) {
@@ -1378,6 +1394,13 @@ export async function placeEasyCreditOrder(): Promise<void> {
     return;
   }
 
+  if (result.code === 'AddressChangedAfterApproval') {
+    // goToPaymentStep is your function. It opens the payment step and calls
+    // showEasyCreditPaymentMethods(cartId, customer, { alert, paymentType }).
+    await goToPaymentStep({ alert: result.message ?? '', paymentType });
+    return;
+  }
+
   showError('easyCredit did not authorize the payment. Please select a different payment method.');
 }
 ```
@@ -1388,7 +1411,7 @@ The authorize request always needs a JSON body. Send at least `{}`. A request wi
 
 | Response | Meaning | Shop action |
 | --- | --- | --- |
-| `204` | The commercetools transaction is `Success`. | Create the order. |
+| `204` | The commercetools transaction is `Success`. | Create the order right away. |
 | No response within 6 s (BFF timeout) | The connector continues to work after the BFF stops waiting. | Call again. |
 | `504 AuthorizationTimeout` | easyCredit did not report a final status in time. The transaction is `Pending`, or `Initial` if the authorization request was not sent. | Call again. |
 | `502` or `504 AuthorizationFailed`, or an easyCredit `5xx` | The authorization request to easyCredit has an unknown result. The transaction stays `Initial`. | Call again. Do not create the order. |
@@ -1396,6 +1419,7 @@ The authorize request always needs a JSON body. Send at least `{}`. A request wi
 | `502 PaymentTypeUnknown` | easyCredit sent no valid payment type. The payment cannot continue. | Do not call again. Do not create the order. |
 | `400 AmountMismatch` | The transaction is `Failure`. Usually the shopper changed the cart after the easyCredit page, and the connector sent no authorization request. Rarely easyCredit can still authorize the payment. | Do not create the order. Send the shopper back to start the easyCredit payment again. Monitor the logs, see below. |
 | `400 TransactionNotAuthorized` | The transaction is `Failure`, but the connector had already sent the authorization request. easyCredit can authorize the payment. | Do not create the order. Show an error and send an alert for a manual check in the easyCredit merchant portal. Monitor the logs, see below. |
+| `400 AddressChangedAfterApproval` | The shopper changed the billing or shipping address after Create Payment, for example after the easyCredit approval. No authorization request was sent, so easyCredit cannot authorize the payment. The transaction is `Failure` and the cart is unfrozen. | Do not create the order. Send the shopper back to the payment step and show the error `message`, see **Restart after an address change** in [Show the payment methods](#show-the-payment-methods). |
 | Other `4xx` | easyCredit or the connector refused the authorization. | Do not create the order. Show an error. |
 
 A new call sends a second authorization request only if the commercetools transaction is still `Initial`. For the full rules, see [Authorize Payment](./AuthorizePayment.md#workflow) and [Timeout handling](./AuthorizePayment.md#timeout-handling).

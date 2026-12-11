@@ -131,6 +131,7 @@ The `Authorization` transaction has custom fields of one shared custom type. Its
 | `easyCreditTotalValue` | Number | `decision.totalValue` from easyCredit, in EUR. Only for installment payments. |
 | `easyCreditCartFrozen` | Boolean | `true` when [Authorize Payment](./AuthorizePayment.md#workflow) froze the cart for this attempt. A new attempt on the cart then releases that freeze, while a freeze of the shop stays. `false` while the connector unfreezes the cart; removed once the cart is unfrozen. |
 | `easyCreditAuthorizationSent` | Boolean | `true` once Authorize Payment is about to send the authorization request. A parallel authorize call for the same payment then keeps the cart frozen. |
+| `easyCreditAddressHash` | String | Regular payments only: a hash of the billing and shipping address that Create Payment sent to easyCredit. [Authorize Payment](./AuthorizePayment.md#workflow) refuses the cart if its addresses no longer match. |
 
 The connector writes the interest fields when [Get Payment](./GetPayment.md), [Authorize Payment](./AuthorizePayment.md) or the easyCredit callback reads the easyCredit transaction. It writes them when they differ from the stored values. This also covers a changed term on the easyCredit page without a type switch. A switch to pay by invoice removes them.
 

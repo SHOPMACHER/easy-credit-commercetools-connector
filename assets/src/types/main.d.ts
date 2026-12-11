@@ -148,6 +148,8 @@ export type CheckoutComponentOptions = {
     numberOfOrders: number;
   };
   paymentType?: PaymentType;
+  // Shown above the checkout, for example after a refused authorization. Ignored when the payment-method check returns an error.
+  alert?: string;
   onLoading?: () => void;
   onError: (error: Error) => void;
   onSuccess: (response: CreatePaymentResponse) => void;

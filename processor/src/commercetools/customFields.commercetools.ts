@@ -1,6 +1,7 @@
 import { FieldDefinition, ResourceTypeId } from '@commercetools/platform-sdk';
 import { createApiRoot } from '../client/create.client';
 import {
+  EASYCREDIT_ADDRESS_HASH_FIELD,
   EASYCREDIT_AUTHORIZATION_SENT_FIELD,
   EASYCREDIT_CART_FROZEN_FIELD,
   EASYCREDIT_EXPRESS_FIELD,
@@ -65,6 +66,17 @@ const TRANSACTION_FIELD_DEFINITIONS: FieldDefinition[] = [
     required: false,
     type: {
       name: 'Boolean',
+    },
+  },
+  {
+    name: EASYCREDIT_ADDRESS_HASH_FIELD,
+    label: {
+      en: 'EasyCredit Address Hash',
+      de: 'EasyCredit Adress-Hash',
+    },
+    required: false,
+    type: {
+      name: 'String',
     },
   },
 ];

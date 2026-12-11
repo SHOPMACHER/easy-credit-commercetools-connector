@@ -82,3 +82,7 @@ export const waitForEasyCreditElement = async (element: HTMLElement): Promise<Re
     observer?.disconnect();
   }
 };
+
+// For values placed inside a double-quoted HTML attribute.
+export const escapeAttribute = (value: string): string =>
+  value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');

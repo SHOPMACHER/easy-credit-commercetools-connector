@@ -5,6 +5,7 @@ import {
 } from '../../src/commercetools/customFields.commercetools';
 import { createApiRoot } from '../../src/client/create.client';
 import {
+  EASYCREDIT_ADDRESS_HASH_FIELD,
   EASYCREDIT_AUTHORIZATION_SENT_FIELD,
   EASYCREDIT_CART_FROZEN_FIELD,
   EASYCREDIT_EXPRESS_FIELD,
@@ -57,6 +58,13 @@ const authorizationSentDefinition = {
   type: { name: 'Boolean' },
 };
 
+const addressHashDefinition = {
+  name: EASYCREDIT_ADDRESS_HASH_FIELD,
+  label: { en: 'EasyCredit Address Hash', de: 'EasyCredit Adress-Hash' },
+  required: false,
+  type: { name: 'String' },
+};
+
 describe('createOrUpdateTransactionCustomType', () => {
   const mockTypesGet = jest.fn();
   const mockTypesPost = jest.fn();
@@ -91,6 +99,7 @@ describe('createOrUpdateTransactionCustomType', () => {
                 { name: EASYCREDIT_TOTAL_VALUE_FIELD },
                 { name: EASYCREDIT_CART_FROZEN_FIELD },
                 { name: EASYCREDIT_AUTHORIZATION_SENT_FIELD },
+                { name: EASYCREDIT_ADDRESS_HASH_FIELD },
               ],
             },
           ],
@@ -139,6 +148,7 @@ describe('createOrUpdateTransactionCustomType', () => {
           { action: 'addFieldDefinition', fieldDefinition: totalValueDefinition },
           { action: 'addFieldDefinition', fieldDefinition: cartFrozenDefinition },
           { action: 'addFieldDefinition', fieldDefinition: authorizationSentDefinition },
+          { action: 'addFieldDefinition', fieldDefinition: addressHashDefinition },
         ],
       },
     });
@@ -175,6 +185,7 @@ describe('createOrUpdateTransactionCustomType', () => {
           { action: 'addFieldDefinition', fieldDefinition: totalValueDefinition },
           { action: 'addFieldDefinition', fieldDefinition: cartFrozenDefinition },
           { action: 'addFieldDefinition', fieldDefinition: authorizationSentDefinition },
+          { action: 'addFieldDefinition', fieldDefinition: addressHashDefinition },
         ],
       },
     });
@@ -212,6 +223,7 @@ describe('createOrUpdateTransactionCustomType', () => {
           { action: 'addFieldDefinition', fieldDefinition: totalValueDefinition },
           { action: 'addFieldDefinition', fieldDefinition: cartFrozenDefinition },
           { action: 'addFieldDefinition', fieldDefinition: authorizationSentDefinition },
+          { action: 'addFieldDefinition', fieldDefinition: addressHashDefinition },
         ],
       },
     });
@@ -268,6 +280,7 @@ describe('createOrUpdateTransactionCustomType', () => {
           totalValueDefinition,
           cartFrozenDefinition,
           authorizationSentDefinition,
+          addressHashDefinition,
         ],
       },
     });

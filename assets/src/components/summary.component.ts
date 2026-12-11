@@ -5,7 +5,7 @@ import {
   SummaryComponentOptions,
   WebComponentOptions,
 } from '../types/main';
-import { findElement, importEasyCreditScript } from '../utils/app.utils.ts';
+import { escapeAttribute, findElement, importEasyCreditScript } from '../utils/app.utils.ts';
 import { assertPaymentType, DEFAULT_PAYMENT_TYPE, toWebComponentPaymentType } from '../utils/payment-type.utils.ts';
 
 const NEGATIVE_DECISION_MESSAGES: Record<PaymentType, string> = {
@@ -121,7 +121,7 @@ export class ECSummaryComponent implements SummaryComponent {
       if (response.decision.decisionOutcome === 'NEGATIVE') {
         errorMessages.push(NEGATIVE_DECISION_MESSAGES[paymentType]);
       } else {
-        paymentPlan = JSON.stringify(response.decision).replace(/"/g, '&quot;');
+        paymentPlan = JSON.stringify(response.decision);
       }
     }
 
@@ -129,12 +129,12 @@ export class ECSummaryComponent implements SummaryComponent {
 
     return `
       <easycredit-checkout 
-        webshop-id="${webShopId}" 
-        amount="${amount}"
-        payment-plan="${paymentPlan}"
+        webshop-id="${escapeAttribute(webShopId)}" 
+        amount="${escapeAttribute(String(amount))}"
+        payment-plan="${escapeAttribute(paymentPlan)}"
         is-active="true" 
         payment-type="${toWebComponentPaymentType(paymentType)}" 
-        alert="${errorMessage}" 
+        alert="${escapeAttribute(errorMessage)}" 
       />
     `;
   }

@@ -47,6 +47,9 @@ export const EASYCREDIT_TOTAL_VALUE_FIELD = 'easyCreditTotalValue';
 // Set when the connector froze the cart for this attempt, so only that freeze is released again.
 export const EASYCREDIT_CART_FROZEN_FIELD = 'easyCreditCartFrozen';
 
+// Regular payments: hash of the billing and shipping address sent to easyCredit at create, checked at authorize.
+export const EASYCREDIT_ADDRESS_HASH_FIELD = 'easyCreditAddressHash';
+
 // Set right before the authorization request, so no concurrent call unfreezes the cart while it may be out.
 export const EASYCREDIT_AUTHORIZATION_SENT_FIELD = 'easyCreditAuthorizationSent';
 
