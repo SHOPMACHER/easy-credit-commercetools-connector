@@ -10,7 +10,7 @@ import {
   standardUrl,
 } from './helpers.validators';
 import { MAX_WEBSHOP_CACHE_TTL_SECONDS } from '../utils/constant.utils';
-import { EXPRESS_BUTTON_VISIBILITIES } from '../types/index.types';
+import { CAPTURE_TRIGGERS, EXPRESS_BUTTON_VISIBILITIES } from '../types/index.types';
 
 /**
  * Create here your own validators
@@ -144,6 +144,16 @@ const envValidators = [
       referencedBy: 'environmentVariables',
     },
     [...EXPRESS_BUTTON_VISIBILITIES],
+  ),
+
+  standardOneOf(
+    ['easyCredit', 'captureTrigger'],
+    {
+      code: 'InvalidCaptureTrigger',
+      message: 'Capture trigger should be one of "API" or "CT_SHIPMENT_STATE".',
+      referencedBy: 'environmentVariables',
+    },
+    [...CAPTURE_TRIGGERS],
   ),
 
   standardOneOf(

@@ -5,17 +5,25 @@ import {
   createOrUpdateTransactionCustomType,
 } from '../../src/commercetools/customFields.commercetools';
 
+import {
+  deleteOrderShippedExtension,
+  upsertOrderShippedExtension,
+} from '../../src/commercetools/extension.commercetools';
+import { getExtensionSecret } from '../../src/utils/extension.utils';
+
 jest.mock('../../src/commercetools/customObject.commercetools');
 jest.mock('../../src/commercetools/customFields.commercetools');
+jest.mock('../../src/commercetools/extension.commercetools');
 
 describe('post-deploy', () => {
   const originalEnv = { ...process.env };
 
   beforeEach(() => {
-    jest.clearAllMocks();
+    jest.resetAllMocks();
     process.exitCode = undefined;
     delete process.env.TRANSACTION_CUSTOM_TYPE_KEY;
     delete process.env.PAYMENT_CUSTOM_TYPE_KEY;
+    delete process.env.CAPTURE_TRIGGER;
   });
 
   afterEach(() => {
@@ -62,6 +70,41 @@ describe('post-deploy', () => {
 
       expect(process.exitCode).toBe(1);
       expect(stderr).toHaveBeenCalledWith('Post-deploy failed: type is not for payments\n');
+    } finally {
+      stderr.mockRestore();
+    }
+  });
+
+  it('should register the order shipped extension when CAPTURE_TRIGGER is CT_SHIPMENT_STATE', async () => {
+    process.env.CAPTURE_TRIGGER = 'CT_SHIPMENT_STATE';
+
+    await postDeploy(new Map([['CONNECT_SERVICE_URL', 'https://connector.example.com']]));
+
+    expect(upsertOrderShippedExtension).toHaveBeenCalledWith(
+      'https://connector.example.com/extensions/order-shipped',
+      `Bearer ${getExtensionSecret()}`,
+    );
+    expect(deleteOrderShippedExtension).not.toHaveBeenCalled();
+  });
+
+  it('should remove the order shipped extension when CAPTURE_TRIGGER is API', async () => {
+    await postDeploy(new Map([['CONNECT_SERVICE_URL', 'https://connector.example.com']]));
+
+    expect(deleteOrderShippedExtension).toHaveBeenCalled();
+    expect(upsertOrderShippedExtension).not.toHaveBeenCalled();
+  });
+
+  it('should fail the deployment when the extension cannot be registered', async () => {
+    process.env.CONNECT_SERVICE_URL = 'https://connector.example.com';
+    process.env.CAPTURE_TRIGGER = 'CT_SHIPMENT_STATE';
+    (upsertOrderShippedExtension as jest.Mock).mockRejectedValue(new Error('insufficient scope'));
+    const stderr = jest.spyOn(process.stderr, 'write').mockImplementation(() => true);
+
+    try {
+      await runPostDeployScripts();
+
+      expect(process.exitCode).toBe(1);
+      expect(stderr).toHaveBeenCalledWith('Post-deploy failed: insufficient scope\n');
     } finally {
       stderr.mockRestore();
     }

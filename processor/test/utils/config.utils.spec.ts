@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
-import { getPaymentTypeConfig, readConfiguration } from '../../src/utils/config.utils';
+import { getPaymentTypeConfig, isShipmentStateCaptureEnabled, readConfiguration } from '../../src/utils/config.utils';
 import { ECTransactionPaymentType } from '../../src/types/payment.types';
 
 describe('readConfiguration', () => {
@@ -57,6 +57,32 @@ describe('readConfiguration', () => {
     process.env.WIDGET_VISIBILITY = value;
 
     expect(() => readConfiguration()).toThrow('InvalidWidgetVisibility');
+  });
+
+  it.each([
+    ['unset', undefined],
+    ['empty', ''],
+  ])('should default CAPTURE_TRIGGER to API if it is %s', (_, value) => {
+    process.env.CAPTURE_TRIGGER = value;
+    if (value === undefined) {
+      delete process.env.CAPTURE_TRIGGER;
+    }
+
+    expect(readConfiguration().easyCredit.captureTrigger).toBe('API');
+    expect(isShipmentStateCaptureEnabled()).toBe(false);
+  });
+
+  it('should accept CAPTURE_TRIGGER=CT_SHIPMENT_STATE', () => {
+    process.env.CAPTURE_TRIGGER = 'CT_SHIPMENT_STATE';
+
+    expect(readConfiguration().easyCredit.captureTrigger).toBe('CT_SHIPMENT_STATE');
+    expect(isShipmentStateCaptureEnabled()).toBe(true);
+  });
+
+  it.each(['SHIPPED', 'api'])('should reject CAPTURE_TRIGGER=%s', (value) => {
+    process.env.CAPTURE_TRIGGER = value;
+
+    expect(() => readConfiguration()).toThrow('InvalidCaptureTrigger');
   });
 
   it.each(['2', 'x', 'true'])('should reject BILL_PAYMENT_ENABLED=%s', (value) => {

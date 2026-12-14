@@ -23,6 +23,8 @@ import {
   getSuccessTransaction,
 } from '../utils/payment.utils';
 import { validateECTransactionId } from '../validators/payment.validators';
+import { captureBookingFailedError } from '../utils/captureError.utils';
+import { recordLateCaptureFailure } from './captureErrorField.service';
 
 export const handleEasyCreditNotification = async (resourceId: string): Promise<void> => {
   try {
@@ -204,6 +206,9 @@ const handleCaptureNotifications = async (
       return;
     }
     await completePendingCapture(ctPayment, pendingCapture, captureState, failureReason);
+  }
+  if (captureState === CTTransactionState.Failure) {
+    await recordLateCaptureFailure(ctPayment.id, captureBookingFailedError(captureResult));
   }
 };
 

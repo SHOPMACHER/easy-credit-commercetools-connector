@@ -1,6 +1,9 @@
 export const EXPRESS_BUTTON_VISIBILITIES = ['PDP_AND_CART', 'PDP', 'CART'] as const;
 export type ExpressButtonVisibility = (typeof EXPRESS_BUTTON_VISIBILITIES)[number];
 
+export const CAPTURE_TRIGGERS = ['API', 'CT_SHIPMENT_STATE'] as const;
+export type CaptureTrigger = (typeof CAPTURE_TRIGGERS)[number];
+
 export type ConnectorEnvVars = {
   commerceTools: {
     clientId: string;
@@ -30,6 +33,7 @@ export type ConnectorEnvVars = {
     installmentPaymentMaxAmount?: string;
     billPaymentMinAmount?: string;
     billPaymentMaxAmount?: string;
+    captureTrigger: CaptureTrigger;
   };
 };
 
