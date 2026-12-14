@@ -154,7 +154,7 @@ After the availability check, the connector checks the cart:
 
 - For both payment types, the billing and shipping address must be identical and in Germany. Identical means the same `firstName`, `lastName`, `email`, `phone`, `mobile`, `streetName`, `streetNumber`, `additionalStreetInfo`, `postalCode`, `city` and `country`.
 - For pay by invoice, this applies to each shipping address of the cart. This includes all addresses with `shippingMode: Multiple` and the item shipping addresses that line items ship to.
-- The connector offers both payment types only to private persons. It refuses a cart with a Business Unit or a `company` in the billing or shipping address with `CorporateCustomerNotAllowed`.
+- The connector offers both payment types only to private persons. It refuses a cart with a Business Unit or a `company` in the billing address or in any shipping address of the cart with `CorporateCustomerNotAllowed`. For both payment types, this includes all addresses with `shippingMode: Multiple` and the item shipping addresses that line items ship to.
 
 ### Excluded cart items
 
