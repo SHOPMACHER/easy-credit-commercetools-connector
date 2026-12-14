@@ -486,6 +486,24 @@ describe('handleGetPayment payment type sync', () => {
       expectTransactionFailed();
     });
 
+    it('corporate customer on a switch to installment: fails the transaction and does not write', async () => {
+      mock(getPaymentById).mockResolvedValue(buildPayment(BILL));
+      client.getPayment.mockResolvedValue(ecPayment('PREAUTHORIZED', INSTALLMENT));
+      mock(getCartByPaymentId).mockResolvedValue(
+        buildCart({
+          // Above the installment minimum, so only the company fails.
+          totalPrice: { centAmount: 30000, currencyCode: 'EUR', fractionDigits: 2 },
+          billingAddress: { ...address, company: 'ACME GmbH' },
+        }),
+      );
+
+      await expect(handleGetPayment(PAYMENT_ID)).rejects.toMatchObject({
+        errors: [expect.objectContaining({ code: 'CorporateCustomerNotAllowed' })],
+      });
+
+      expectTransactionFailed();
+    });
+
     it('corporate customer: fails the transaction and does not write', async () => {
       switchToBill();
       mock(getCartByPaymentId).mockResolvedValue(

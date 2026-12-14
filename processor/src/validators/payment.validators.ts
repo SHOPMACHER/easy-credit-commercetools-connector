@@ -180,7 +180,7 @@ export const validatePaymentTypeAvailability = (
   errors.push(paymentTypeNotAvailableError(ecConfig));
 };
 
-// easyCredit bill payment is only offered to private persons.
+// easyCredit installment payment and pay by invoice are only offered to private persons.
 export const validatePrivateCustomer = (
   cart: Cart,
   shippingDestinations: Address[],
@@ -196,7 +196,7 @@ export const validatePrivateCustomer = (
       new Errorx({
         code: 'CorporateCustomerNotAllowed',
         httpErrorStatus: 400,
-        message: 'Die Zahlung per easyCredit-Rechnung ist nur für Privatpersonen möglich.',
+        message: 'Die Zahlung mit easyCredit ist nur für Privatpersonen möglich.',
         fields: ecConfig,
       }),
     );

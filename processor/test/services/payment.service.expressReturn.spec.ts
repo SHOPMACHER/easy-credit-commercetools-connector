@@ -794,6 +794,20 @@ describe('handleExpressReturn', () => {
     expectAbandoned();
   });
 
+  it('should abandon an installment attempt for a business unit cart, without a PATCH', async () => {
+    setup({
+      cart: buildCart(50000, { businessUnit: { typeId: 'business-unit', key: 'acme' } }),
+      payment: buildPayment(50000),
+      ec: buildECPayment(500),
+    });
+
+    expect(await getErrorCodes(handleExpressReturn('session-cart', 'payment123'))).toEqual([
+      'CorporateCustomerNotAllowed',
+    ]);
+    expect(updateECPayment).not.toHaveBeenCalled();
+    expectAbandoned();
+  });
+
   it('should abandon the attempt when no shipping method matches the address', async () => {
     setup({ cart: buildCart(50000), payment: buildPayment(50000), ec: buildECPayment(500) });
     jest.mocked(getMatchingShippingMethods).mockResolvedValue([]);

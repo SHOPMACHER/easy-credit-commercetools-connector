@@ -233,15 +233,20 @@ describe('payment type availability', () => {
       expect(getWebshopInfoMock).not.toHaveBeenCalled();
     });
 
-    it.each([
-      ['a Business Unit', { businessUnit: { typeId: 'business-unit', key: 'acme' } }],
-      ['a company in the billing address', { billingAddress: { ...address, company: 'ACME GmbH' } }],
-    ])('should reject bill payment for a cart with %s', async (_, cartFields) => {
-      jest.mocked(getCartById).mockResolvedValue({ ...mockCart(500), ...cartFields } as unknown as Cart);
+    describe.each([
+      ['installment', undefined],
+      ['bill payment', BILL],
+    ])('for %s', (_, paymentType) => {
+      it.each([
+        ['a Business Unit', { businessUnit: { typeId: 'business-unit', key: 'acme' } }],
+        ['a company in the billing address', { billingAddress: { ...address, company: 'ACME GmbH' } }],
+      ])('should reject a cart with %s', async (_label, cartFields) => {
+        jest.mocked(getCartById).mockResolvedValue({ ...mockCart(500), ...cartFields } as unknown as Cart);
 
-      await expect(getErrorCodes(handlePaymentMethod('cart123', BILL))).resolves.toEqual([
-        { code: 'CorporateCustomerNotAllowed', httpErrorStatus: 400 },
-      ]);
+        await expect(getErrorCodes(handlePaymentMethod('cart123', paymentType))).resolves.toEqual([
+          { code: 'CorporateCustomerNotAllowed', httpErrorStatus: 400 },
+        ]);
+      });
     });
 
     it.each([
@@ -292,6 +297,14 @@ describe('payment type availability', () => {
 
         await expect(getErrorCodes(handlePaymentMethod('cart123', BILL))).resolves.toEqual([
           { code, httpErrorStatus: 400 },
+        ]);
+      });
+
+      it('should reject installment when an item ships to a company', async () => {
+        jest.mocked(getCartById).mockResolvedValue(itemShippingCart({ ...address, company: 'ACME GmbH' }, 'other'));
+
+        await expect(getErrorCodes(handlePaymentMethod('cart123'))).resolves.toEqual([
+          { code: 'CorporateCustomerNotAllowed', httpErrorStatus: 400 },
         ]);
       });
 
@@ -590,6 +603,20 @@ describe('payment type availability', () => {
       await expect(
         getErrorCodes(handleCreatePayment('cart123', redirectLinks, shopRelationship, BILL)),
       ).resolves.toEqual([{ code, httpErrorStatus: 400 }]);
+      expect(updateCart).not.toHaveBeenCalled();
+      expect(createPayment).not.toHaveBeenCalled();
+      expect(createECPaymentMock).not.toHaveBeenCalled();
+    });
+
+    it('should reject INSTALLMENT_PAYMENT for a cart with a company and leave it untouched', async () => {
+      jest.mocked(getCartById).mockResolvedValue({
+        ...mockCart(500),
+        billingAddress: { ...address, company: 'ACME GmbH' },
+      } as unknown as Cart);
+
+      await expect(getErrorCodes(handleCreatePayment('cart123', redirectLinks, shopRelationship))).resolves.toEqual([
+        { code: 'CorporateCustomerNotAllowed', httpErrorStatus: 400 },
+      ]);
       expect(updateCart).not.toHaveBeenCalled();
       expect(createPayment).not.toHaveBeenCalled();
       expect(createECPaymentMock).not.toHaveBeenCalled();

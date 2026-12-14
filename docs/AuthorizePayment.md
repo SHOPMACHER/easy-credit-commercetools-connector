@@ -303,7 +303,7 @@ An address change can also end the attempt at an earlier step with another code.
 
 ### Cart rules
 
-The connector validates the cart again for the final payment type, for every type. It checks the limits, the payment type availability, the [excluded cart items](./GetPaymentMethod.md#excluded-cart-items), the addresses (billing and shipping address match and are in Germany) and the currency. For a `BILL_PAYMENT`, the shopper must also be a private person. The cart stays editable until this call, for the shopper and for the shop. Items, addresses and the company can therefore have changed while the total stayed the same.
+The connector validates the cart again for the final payment type, for every type. It checks the limits, the payment type availability, the [excluded cart items](./GetPaymentMethod.md#excluded-cart-items), the addresses (billing and shipping address match and are in Germany), the currency and that the shopper is a private person. The cart stays editable until this call, for the shopper and for the shop. Items, addresses and the company can therefore have changed while the total stayed the same.
 
 If a rule fails and a retry cannot change the result, the connector ends the attempt and returns the error. Examples are `400 AddressesUnmatched`, `400 InstallmentPaymentExcludedItems` and `400 CorporateCustomerNotAllowed`, see [Get Payment Method](./GetPaymentMethod.md#error-responses). For the list of these codes, see [Validation of the final type](#validation-of-the-final-type). Other validation errors keep the attempt. In both cases, the connector sends no authorization request.
 
@@ -379,7 +379,7 @@ If commercetools reports a version conflict (`409`) for the `paymentMethodInfo` 
 The connector checks the cart for the final type as described in [Payment type availability](./GetPaymentMethod.md#payment-type-availability):
 
 - For `BILL_PAYMENT`, it checks `BILL_PAYMENT_ENABLED`, the webshop activation and limits, excluded items, private person and address match.
-- For `INSTALLMENT_PAYMENT`, it checks `INSTALLMENT_PAYMENT_ENABLED`, the webshop activation and limits, excluded items, addresses and currency.
+- For `INSTALLMENT_PAYMENT`, it checks `INSTALLMENT_PAYMENT_ENABLED`, the webshop activation and limits, excluded items, private person, addresses and currency.
 
 The result is one of these:
 

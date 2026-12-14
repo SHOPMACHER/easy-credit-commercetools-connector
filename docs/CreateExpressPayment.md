@@ -141,7 +141,7 @@ The post-deploy script must have created the payment custom type, see [Stored ex
 | Cart | `cartId` from the request body | Cart of the session. The connector ignores a `cartId` in the body. |
 | Shipping mode | `Single` or `Multiple` | `Single` only. `Multiple` returns `400 ExpressShippingModeNotSupported`. |
 | Address check | Identical, complete billing and shipping address in `DE` | Not checked here, because the shopper enters the address on the easyCredit payment page. The authorization checks the address, see [Authorize Payment](./AuthorizePayment.md#express-payments). |
-| Private person check (`BILL_PAYMENT`) | Business Unit and company in the addresses | Business Unit, and a company in the billing address if the cart has one |
+| Private person check | Business Unit and company in the addresses | Business Unit, and a company in the billing address if the cart has one |
 | easyCredit transaction | Sends `customer`, `invoiceAddress` and `shippingAddress` from the cart | Sends none of them |
 | `customerRelationship` | Required in the body and sent to easyCredit | The connector derives the value from commercetools and ignores a value in the body, see [Customer relationship](#customer-relationship). |
 | Redirect links | Any string, unless `REDIRECT_ALLOWED_HOSTS` is set, see [Redirect links](./CreatePayment.md#redirect-links) | Always checked, see [Redirect links](./CreatePayment.md#redirect-links) |

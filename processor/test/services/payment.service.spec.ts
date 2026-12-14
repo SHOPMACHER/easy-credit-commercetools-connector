@@ -331,15 +331,22 @@ describe('Payment handlers', () => {
       expect(getPaymentTypesAvailability).toHaveBeenCalledWith(500);
     });
 
-    it('should not apply the private customer check to installment payment', async () => {
+    it('should apply the private customer check, but not the shipping destination check, to installment payment', async () => {
+      const cart = { totalPrice: { currencyCode: 'EUR', centAmount: 50000, fractionDigits: 2 } };
+      const shippingDestinations = [{ country: 'DE' }];
       // @ts-expect-error mocked
-      (getCartById as jest.Mock).mockResolvedValue({
-        totalPrice: { currencyCode: 'EUR', centAmount: 50000, fractionDigits: 2 },
-      });
+      (getCartById as jest.Mock).mockResolvedValue(cart);
+      (getShippingDestinations as jest.Mock).mockReturnValue(shippingDestinations);
 
       await handlePaymentMethod('cart123', ECTransactionPaymentType.ECTransactionInstallmentPayment);
 
-      expect(validatePrivateCustomer).not.toHaveBeenCalled();
+      expect(validatePrivateCustomer).toHaveBeenCalledWith(
+        cart,
+        shippingDestinations,
+        { webShopId: 'webShopId123' },
+        expect.any(Array),
+      );
+      expect(validateShippingDestinations).not.toHaveBeenCalled();
       expect(validatePaymentTypeAvailability).toHaveBeenCalledWith(
         500,
         allPaymentTypesAvailable.INSTALLMENT_PAYMENT,
