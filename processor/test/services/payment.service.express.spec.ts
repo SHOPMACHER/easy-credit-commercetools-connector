@@ -777,12 +777,12 @@ describe('express payment creation', () => {
       expect(createECPaymentMock).not.toHaveBeenCalled();
     });
 
-    it('should reject bill payment for a business unit cart', async () => {
+    it.each([INSTALLMENT, BILL])('should reject %s for a business unit cart', async (paymentType) => {
       mockCreateFlow(expressCart(500, { businessUnit: { typeId: 'business-unit', key: 'acme' } }));
 
-      await expect(getErrorCodes(handleCreateExpressPayment('session-cart', redirectLinks, BILL))).resolves.toEqual([
-        { code: 'CorporateCustomerNotAllowed', httpErrorStatus: 400 },
-      ]);
+      await expect(
+        getErrorCodes(handleCreateExpressPayment('session-cart', redirectLinks, paymentType)),
+      ).resolves.toEqual([{ code: 'CorporateCustomerNotAllowed', httpErrorStatus: 400 }]);
       expect(createECPaymentMock).not.toHaveBeenCalled();
     });
 
@@ -933,10 +933,10 @@ describe('express payment creation', () => {
       expect(codes.map(({ code }) => code)).toEqual(expect.arrayContaining(['InvalidBillingAddress']));
     });
 
-    it('should reject bill payment for a business unit cart', async () => {
+    it.each([INSTALLMENT, BILL])('should reject %s for a business unit cart', async (paymentType) => {
       mockCreateFlow(expressCart(500, { businessUnit: { typeId: 'business-unit', key: 'acme' } }));
 
-      await expect(getErrorCodes(handleExpressPaymentMethod('session-cart', BILL))).resolves.toEqual([
+      await expect(getErrorCodes(handleExpressPaymentMethod('session-cart', paymentType))).resolves.toEqual([
         { code: 'CorporateCustomerNotAllowed', httpErrorStatus: 400 },
       ]);
     });

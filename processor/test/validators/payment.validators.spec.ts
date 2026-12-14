@@ -354,7 +354,12 @@ describe('Validation Functions', () => {
       validatePrivateCustomer(cart as unknown as Cart, shippingDestinations as Address[], ecConfig, errors);
 
       expect(errors).toEqual([
-        expect.objectContaining({ code: 'CorporateCustomerNotAllowed', httpErrorStatus: 400, fields: ecConfig }),
+        expect.objectContaining({
+          code: 'CorporateCustomerNotAllowed',
+          httpErrorStatus: 400,
+          message: 'Die Zahlung mit easyCredit ist nur für Privatpersonen möglich.',
+          fields: ecConfig,
+        }),
       ]);
     });
 

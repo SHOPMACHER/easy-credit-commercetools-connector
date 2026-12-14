@@ -226,7 +226,7 @@ The component asks the connector if the checkout can show. If the checkout can s
   | `400 InvalidAmount` (cart total outside the limits) | shown with an alert | hidden |
   | `400 InstallmentPaymentExcludedItems`, `400 BillPaymentExcludedItems` | shown with an alert | shown with an alert |
   | `503 InstallmentPaymentCheckFailed`, `503 BillPaymentCheckFailed` | shown with an alert | shown with an alert |
-  | `400 CorporateCustomerNotAllowed` (pay by invoice only) | not applicable | shown with an alert |
+  | `400 CorporateCustomerNotAllowed` | shown with an alert | shown with an alert |
   | `400 AddressesUnmatched`, `InvalidBillingAddress`, `InvalidShippingAddress`, `InvalidAddress`, `InvalidCurrency` | shown with an alert | shown with an alert |
   | `200` without `paymentTypes.BILL_PAYMENT.available: true` | not applicable | hidden |
   | No `webShopId` in the response, for example `401 invalid_token` for a session that is missing, not valid or expired, or a `500` | hidden | hidden |
@@ -285,7 +285,7 @@ In these cases, the promise of `submit()` rejects, and `onLoading` has already r
 
 - Build a second checkout component with `paymentType: 'BILL_PAYMENT'`. Build a label with `{ paymentType: 'BILL_PAYMENT' }`. You can mount both payment methods on the same page. Give each payment method its own container.
 - If `paymentType` is not `INSTALLMENT_PAYMENT` or `BILL_PAYMENT`, the builder throws an error.
-- Pay by invoice is available only for private persons. For both payment types, the billing and the shipping address must be identical and in Germany. If the cart breaks one of these rules, the checkout component shows an error message. For all rules, see [Payment type availability](./GetPaymentMethod.md#payment-type-availability).
+- Both payment types are available only for private persons. For both payment types, the billing and the shipping address must be identical and in Germany. If the cart breaks one of these rules, the checkout component shows an error message. For all rules, see [Payment type availability](./GetPaymentMethod.md#payment-type-availability).
 
 ```ts
 const [labelBuilder, checkoutBuilder] = await Promise.all([

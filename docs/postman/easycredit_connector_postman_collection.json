@@ -379,7 +379,7 @@
 								}
 							],
 							"cookie": [],
-							"body": "{\n    \"message\": \"Die Zahlung per easyCredit-Rechnung ist nur für Privatpersonen möglich.\",\n    \"statusCode\": 400,\n    \"errors\": [\n        {\n            \"code\": \"CorporateCustomerNotAllowed\",\n            \"message\": \"Die Zahlung per easyCredit-Rechnung ist nur für Privatpersonen möglich.\",\n            \"fields\": {\n                \"webShopId\": \"<WEBSHOP_ID>\"\n            }\n        }\n    ]\n}"
+							"body": "{\n    \"message\": \"Die Zahlung mit easyCredit ist nur für Privatpersonen möglich.\",\n    \"statusCode\": 400,\n    \"errors\": [\n        {\n            \"code\": \"CorporateCustomerNotAllowed\",\n            \"message\": \"Die Zahlung mit easyCredit ist nur für Privatpersonen möglich.\",\n            \"fields\": {\n                \"webShopId\": \"<WEBSHOP_ID>\"\n            }\n        }\n    ]\n}"
 						},
 						{
 							"name": "Invalid payment type",

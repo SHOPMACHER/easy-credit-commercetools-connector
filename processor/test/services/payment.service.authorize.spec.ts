@@ -2070,6 +2070,19 @@ describe('payment type sync before authorizing', () => {
       expect(updateCart).toHaveBeenCalledWith(expect.anything(), [{ action: 'unfreezeCart' }]);
     });
 
+    it('fails an installment transaction and sends no request when a company is added after init', async () => {
+      setup({ method: INSTALLMENT, cart: billCart({ billingAddress: { ...address, company: 'ACME GmbH' } }) });
+      client.getPayment.mockResolvedValue(ec('PREAUTHORIZED', 100, INSTALLMENT));
+
+      await expect(handleAuthorizeECPayment(PAYMENT_ID)).rejects.toMatchObject({
+        errors: [expect.objectContaining({ code: 'CorporateCustomerNotAllowed' })],
+      });
+
+      expect(client.authorizePayment).not.toHaveBeenCalled();
+      expect(writes()).toEqual(['Failure']);
+      expect(updateCart).toHaveBeenCalledWith(expect.anything(), [{ action: 'unfreezeCart' }]);
+    });
+
     it('leaves a transaction that moved to Pending (request in flight) untouched, even when the bill rules break', async () => {
       setup({ method: BILL, cart: billCart({ billingAddress: { ...address, company: 'ACME GmbH' } }) });
       client.getPayment.mockResolvedValue(ec('PREAUTHORIZED', 100, BILL));

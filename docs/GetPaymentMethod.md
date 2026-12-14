@@ -52,7 +52,7 @@ Status: `200 OK`. The call returns `200` only if the connector can offer the req
 | `paymentTypes.<type>.available` | `true` if the connector can offer the payment type for this cart. `INSTALLMENT_PAYMENT.available` is `true` only if `INSTALLMENT_PAYMENT_ENABLED=1`. `BILL_PAYMENT.available` is `true` only if `BILL_PAYMENT_ENABLED=1`. |
 | `paymentTypes.<type>.minAmount`, `maxAmount` | The effective limits in EUR: the limits of the fresh webshop configuration, narrowed by the [merchant amount limits](#merchant-amount-limits). The call omits them for `BILL_PAYMENT` if a pay by invoice configuration field is missing or not valid, `null` included. |
 
-The `200` response reports both payment types. The connector checks the private person and the addresses of pay by invoice only for `paymentType=BILL_PAYMENT`. For the other payment type, `available` therefore depends only on its feature flag, the webshop configuration, the limits and its excluded cart items.
+The `200` response reports both payment types. The connector checks the cart, for example the addresses and the private person, only for the requested `paymentType`. For the other payment type, `available` therefore depends only on its feature flag, the webshop configuration, the limits and its excluded cart items.
 
 ```json
 {
@@ -86,7 +86,7 @@ An error response has no `paymentTypes`. For the cart and availability codes, `f
 | `400` | `AddressesUnmatched` | The billing and shipping addresses differ in one of the fields in [Payment type availability](#payment-type-availability), or the country is not `DE`. For `BILL_PAYMENT`, this applies to each shipping address of the cart. | No change. | Show the message. Let the shopper correct the addresses. |
 | `400` | `InvalidAddress` | The billing address is not complete or not valid: `firstName`, `lastName`, `streetName` or `city` is blank, or `postalCode` does not have 5 digits. If both addresses exist, the call returns this code in addition to the codes above. | No change. | Show the message. Let the shopper correct the billing address. |
 | `400` | `InvalidCurrency` | The cart currency is not `EUR`. | No change. | Show the message. |
-| `400` | `CorporateCustomerNotAllowed` | Only for `BILL_PAYMENT`: the cart has a Business Unit, or a company in the billing address or in a shipping address. | No change. | Show the message. |
+| `400` | `CorporateCustomerNotAllowed` | The cart has a Business Unit, or a company in the billing address or in a shipping address. Both payment types are for private persons only. | No change. | Show the message. |
 | `400` | `InvalidField` | `paymentType` is not `INSTALLMENT_PAYMENT` or `BILL_PAYMENT`. `fields` has the value that is not valid and the allowed values. | No change. | Do not retry. Fix the request. |
 | `400` | `InvalidAmount` | The cart total is outside the effective limits of the requested payment type. The message has these limits. See [Merchant amount limits](#merchant-amount-limits). | No change. | Installment: show the message. Pay by invoice: hide the payment method. |
 | `400` | `PaymentTypeNotAvailable` | The requested payment type is off in the connector configuration, or easyCredit does not offer it. See [PaymentTypeNotAvailable for pay by invoice](#paymenttypenotavailable-for-pay-by-invoice). A payment type that is off never returns `InvalidAmount`. | No change. | Hide the payment method. |
@@ -133,7 +133,7 @@ This call is a `GET`, but it can change the cart. The cart of the session can st
 2. **Get the cart:** The connector gets the cart with the `cartId`. If the cart holds an abandoned express placeholder, the connector first ends that attempt, see [Side effects](#side-effects).
 3. **Get the webshop configuration:** The connector gets the activation status and the limits of each payment type from easyCredit (`GET /payment/v3/webshop/{webShopId}`). See [Webshop configuration](#webshop-configuration).
 4. **Check the availability:** The connector checks the availability of the requested payment type: activation, limits and excluded cart items. See [Payment type availability](#payment-type-availability).
-5. **Check the cart:** If the requested payment type is available, the connector checks the addresses and the currency. For `BILL_PAYMENT`, the connector also checks the shopper (private persons only). The availability errors come first, so that an address or currency error does not hide them. The call therefore never returns `InvalidAmount` or `PaymentTypeNotAvailable` together with an address, currency or customer error.
+5. **Check the cart:** If the requested payment type is available, the connector checks the addresses, the currency and the shopper (private persons only). The availability errors come first, so that an address or currency error does not hide them. The call therefore never returns `InvalidAmount` or `PaymentTypeNotAvailable` together with an address, currency or customer error.
 6. **Return the result:** If the connector can offer the requested payment type, the call returns `200`. Otherwise it returns `400` or `503` with the reason, see [Error responses](#error-responses).
 
 [Create Payment](./CreatePayment.md) runs the same checks for the payment type that you send to it.
@@ -156,7 +156,7 @@ After the availability check, the connector checks the cart:
 
 - For both payment types, the billing and shipping address must be identical and in Germany. Identical means the same `firstName`, `lastName`, `email`, `phone`, `mobile`, `streetName`, `streetNumber`, `additionalStreetInfo`, `postalCode`, `city` and `country`.
 - For pay by invoice, this applies to each shipping address of the cart. This includes all addresses with `shippingMode: Multiple` and the item shipping addresses that line items ship to.
-- The connector offers pay by invoice only to private persons. It refuses a cart with a Business Unit or a `company` in the billing or shipping address with `CorporateCustomerNotAllowed`.
+- The connector offers both payment types only to private persons. It refuses a cart with a Business Unit or a `company` in the billing address or in any shipping address of the cart with `CorporateCustomerNotAllowed`. For both payment types, this includes all addresses with `shippingMode: Multiple` and the item shipping addresses that line items ship to.
 
 ### Excluded cart items
 

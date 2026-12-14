@@ -186,14 +186,12 @@ const collectCartDataErrors = (
   }
   validateCurrency(cart.totalPrice.currencyCode, ecConfig, errors);
 
-  if (paymentType === ECTransactionPaymentType.ECTransactionBillPayment) {
-    const shippingDestinations = express ? [] : getShippingDestinations(cart);
+  const shippingDestinations = express ? [] : getShippingDestinations(cart);
 
-    if (!express) {
-      validateShippingDestinations(cart.billingAddress, shippingDestinations, ecConfig, errors);
-    }
-    validatePrivateCustomer(cart, shippingDestinations, ecConfig, errors);
+  if (paymentType === ECTransactionPaymentType.ECTransactionBillPayment && !express) {
+    validateShippingDestinations(cart.billingAddress, shippingDestinations, ecConfig, errors);
   }
+  validatePrivateCustomer(cart, shippingDestinations, ecConfig, errors);
 };
 
 const validateCartData = (
