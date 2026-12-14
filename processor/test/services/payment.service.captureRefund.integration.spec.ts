@@ -432,7 +432,7 @@ describe('capture and refund against the commercetools and easyCredit APIs behin
       refunds()[0].timestamp = minutesAgo(600);
       answerRefund = accepted;
 
-      await expect(handleRefundPayment(PAYMENT_ID, 100)).rejects.toMatchObject({ code: 'InvalidRefundAmount' });
+      await expect(handleRefundPayment(PAYMENT_ID, 100)).rejects.toMatchObject({ code: 'RefundsPending' });
       await handleEasyCreditNotification(EC_TX_ID);
       await handleCapturePayment(PAYMENT_ID);
 
@@ -474,7 +474,7 @@ describe('capture and refund against the commercetools and easyCredit APIs behin
       await handleRefundPayment(PAYMENT_ID, 30);
       bookings = [refundBooking(refunds()[0].id, 'PENDING')];
 
-      await expect(handleRefundPayment(PAYMENT_ID, 70.01)).rejects.toMatchObject({ code: 'InvalidRefundAmount' });
+      await expect(handleRefundPayment(PAYMENT_ID, 70.01)).rejects.toMatchObject({ code: 'RefundsPending' });
 
       expect(refunds().map(({ state }) => state)).toEqual(['Pending']);
     });
@@ -513,7 +513,7 @@ describe('capture and refund against the commercetools and easyCredit APIs behin
     // The second request read the same version, so its Refund is not added and easyCredit is not called.
     expect(results.map(({ status }) => status).sort()).toEqual(['fulfilled', 'rejected']);
     expect(requests('/refund')).toHaveLength(2);
-    await expect(handleRefundPayment(PAYMENT_ID, 10.01)).rejects.toMatchObject({ code: 'InvalidRefundAmount' });
+    await expect(handleRefundPayment(PAYMENT_ID, 10.01)).rejects.toMatchObject({ code: 'RefundsPending' });
     await expect(handleRefundPayment(PAYMENT_ID, 10)).resolves.toBeDefined();
   });
 });

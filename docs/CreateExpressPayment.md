@@ -93,6 +93,8 @@ We recommend that `urlSuccess` points to the confirm page of the shop. This page
 
 ## Error responses
 
+For all codes on one page, see [Error codes](./ErrorCodes.md).
+
 This call never returns the address codes `InvalidBillingAddress`, `InvalidShippingAddress`, `AddressesUnmatched` and `InvalidAddress`.
 
 | Status | Code | Cause | After the call | Shop action |
@@ -102,17 +104,16 @@ This call never returns the address codes `InvalidBillingAddress`, `InvalidShipp
 | `400` | `RequiredField` | `redirectLinks` or one of its links is missing. | No change. | Do not retry. Fix the request. |
 | `400` | `InvalidField` | A link is not an absolute `http` or `https` URL, or its host is not in `REDIRECT_ALLOWED_HOSTS`. Or the link has a user name or password, whitespace, a control character or a backslash. | No change. | Do not retry. Fix the request. |
 | `400` | `InvalidJsonInput` | The body does not match the schema in another way, for example an unknown `paymentType` or a link that is not a string. | No change. | Do not retry. Fix the request. |
-| `404` | `404` | The cart of the session does not exist. | No change. | Do not retry. Create a session for an existing cart. |
+| `404` | `CartNotFound` | The cart of the session does not exist. | No change. | Do not retry. Create a session for an existing cart. |
 | `400` | `ExpressShippingModeNotSupported` | The cart has the shipping mode `Multiple`. | No change. | Do not offer express for this cart. |
 | `400` | `ShippingMethodMissing` | The shop froze the cart with `HardFreeze`, and the cart has no shipping method. The connector cannot set one. See [Shipping costs](#shipping-costs). | No change. | Set a shipping method before the shop freezes the cart. |
 | `400` | `InvalidCurrency`, `CorporateCustomerNotAllowed`, `InvalidAmount`, `PaymentTypeNotAvailable`, `InstallmentPaymentExcludedItems`, `BillPaymentExcludedItems` | See [Get Payment Method](./GetPaymentMethod.md#error-responses). | No change. | See [Get Payment Method](./GetPaymentMethod.md#error-responses). |
 | `400` | `PaymentInProgress` | An earlier easyCredit payment of the cart is still in progress. See [Create Payment](./CreatePayment.md#error-response-400) and [Abandoned attempt](#abandoned-attempt). | No change. | See [Create Payment](./CreatePayment.md#error-response-400). |
 | `400` | `TransactionNotSuccess` | easyCredit answered the new transaction with a negative decision. The message is the `decisionOutcomeText`. | The CT transaction is `Failure`. The connector restores the cart. | See [Create Payment](./CreatePayment.md#error-response-400). |
-| easyCredit status | easyCredit `title` | easyCredit rejected the create request. | The connector restores the cart and removes the new payment from the cart. | Check the processor logs. |
+| easyCredit status | `TransactionCreationFailed` | easyCredit rejected the create request. | The connector restores the cart and removes the new payment from the cart. | Check the processor logs. |
+| commercetools status, for example `409` | `ConcurrentModification` or `CommercetoolsError`, see [commercetools errors](./ErrorResponses.md#commercetools-errors) | commercetools refused a read or a write of the connector, for example `addPayment` while another request changed the cart. | The connector restores the cart, see [Side effects](#side-effects). | Call again for a `409` or a `5xx`. Otherwise do not retry. |
 | `503` | `ExpressNotConfigured` | The payment custom type is missing or does not have the three express fields. | No change. | Redeploy the connector, see [Stored express flag](#stored-express-flag). |
 | `503` | `InstallmentPaymentCheckFailed`, `BillPaymentCheckFailed`, `EasyCreditUnavailable` | See [Get Payment Method](./GetPaymentMethod.md#error-responses). | No change. | See [Get Payment Method](./GetPaymentMethod.md#error-responses). |
-
-`ExpressShippingModeNotSupported` means the same condition as `ShippingModeNotSupported` of [Express Return](./ExpressReturn.md#error-responses).
 
 <br />
 
@@ -320,7 +321,7 @@ No error changes the cart or the payment. For each error, hide the express butto
 | `401` | `invalid_token` | See [Authentication errors](./ErrorResponses.md#authentication-errors). | No change. | Hide the express button. |
 | `400` | `InvalidSession` | The session has no cart. | No change. | Hide the express button. |
 | `400` | `InvalidField` | `paymentType` is not `INSTALLMENT_PAYMENT` or `BILL_PAYMENT`. | No change. | Hide the express button. Fix the request. |
-| `404` | `404` | The cart of the session does not exist. | No change. | Hide the express button. |
+| `404` | `CartNotFound` | The cart of the session does not exist. | No change. | Hide the express button. |
 | `400` | `ExpressShippingModeNotSupported` | The cart has the shipping mode `Multiple`. | No change. | Hide the express button. |
 | `400` | `InvalidCurrency`, `CorporateCustomerNotAllowed`, `InvalidAmount`, `PaymentTypeNotAvailable`, `InstallmentPaymentExcludedItems`, `BillPaymentExcludedItems` | See [Get Payment Method](./GetPaymentMethod.md#error-responses). | No change. | Hide the express button. |
 | `503` | `ExpressNotConfigured` | The payment custom type is missing or does not have the three express fields. | No change. | Hide the express button. Redeploy the connector, see [Stored express flag](#stored-express-flag). |

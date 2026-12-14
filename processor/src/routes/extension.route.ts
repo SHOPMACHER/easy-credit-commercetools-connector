@@ -1,10 +1,10 @@
-import { Errorx } from '@commercetools/connect-payments-sdk';
+import { ConnectorError } from '../libs/fastify/connector-error';
 import { Order, OrderUpdateAction } from '@commercetools/platform-sdk';
 import { FastifyInstance } from 'fastify';
 import { log } from '../libs/logger';
 import { handleOrderShipped } from '../services/orderShipped.service';
 import { isShipmentStateCaptureEnabled } from '../utils/config.utils';
-import { ORDER_SHIPPED_CAPTURE_BUDGET_MS } from '../utils/constant.utils';
+import { ErrorCode, ORDER_SHIPPED_CAPTURE_BUDGET_MS } from '../utils/constant.utils';
 import { isValidExtensionAuthorization } from '../utils/extension.utils';
 
 type ExtensionInput = {
@@ -52,7 +52,11 @@ export const extensionRoute = async (fastify: FastifyInstance) => {
       // Runs before the body is read, so an unauthenticated caller cannot make the connector parse 20 MB.
       onRequest: async (request) => {
         if (!isValidExtensionAuthorization(request.headers.authorization)) {
-          throw new Errorx({ code: 'Unauthorized', message: 'Invalid extension authorization.', httpErrorStatus: 401 });
+          throw new ConnectorError({
+            code: ErrorCode.Unauthorized,
+            message: 'Invalid extension authorization.',
+            httpErrorStatus: 401,
+          });
         }
       },
     },

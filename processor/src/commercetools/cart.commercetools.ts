@@ -1,4 +1,7 @@
-import { Cart, Errorx } from '@commercetools/connect-payments-sdk';
+import { Cart } from '@commercetools/connect-payments-sdk';
+import { toCommercetoolsError } from './error.commercetools';
+import { ConnectorError } from '../libs/fastify/connector-error';
+import { ErrorCode } from '../utils/constant.utils';
 import { createApiRoot } from '../client/create.client';
 import { log } from '../libs/logger';
 import { CartUpdateAction } from '@commercetools/platform-sdk/dist/declarations/src/generated/models/cart';
@@ -13,12 +16,7 @@ export const getCartById = async (cartId: string) => {
   } catch (error: any) {
     log.error('Error in getting CommerceTools Cart', error);
 
-    throw new Errorx({
-      code: error?.code as string,
-      message: error?.body?.message as string,
-      httpErrorStatus: error?.statusCode,
-      fields: error.body.errors,
-    });
+    throw toCommercetoolsError(error, { notFound: ErrorCode.CartNotFound });
   }
 };
 
@@ -43,8 +41,8 @@ export const getCartByPaymentId = async (paymentId: string) => {
   if (!cart) {
     log.error(`Cart not found for payment ID: ${paymentId}`);
 
-    throw new Errorx({
-      code: 'CartNotFound',
+    throw new ConnectorError({
+      code: ErrorCode.CartNotFound,
       message: 'Cart not found.',
       httpErrorStatus: 404,
     });
@@ -79,10 +77,9 @@ export async function updateCart(cart: Cart, updateActions: CartUpdateAction[]):
       errors,
     });
 
-    throw new Errorx({
-      code: error?.code as string,
+    throw toCommercetoolsError(error, {
+      notFound: ErrorCode.CartNotFound,
       message: 'The cart update failed.',
-      httpErrorStatus: error?.statusCode,
       fields: errors,
     });
   }

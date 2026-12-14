@@ -1,4 +1,5 @@
-import { setupFastify } from '../../src/server/server';
+import { setupFastify as setupServer } from '../../src/server/server';
+import { addErrorCodeCheck } from '../helpers/error-code.hook';
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { paymentSDK } from '../../src/payment-sdk';
 import { isWidgetEnabled } from '../../src/services/connector.service';
@@ -37,6 +38,12 @@ jest.mock('../../src/services/connector.service', () => {
   );
   return { ...actual, isWidgetEnabled: jest.fn(actual.isWidgetEnabled) };
 });
+
+const setupFastify = async () => {
+  const server = await setupServer();
+  addErrorCodeCheck(server);
+  return server;
+};
 
 describe('test operationRoute', () => {
   it('should call healthCheck handler', async () => {

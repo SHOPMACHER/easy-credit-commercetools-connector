@@ -4,9 +4,9 @@ import {
   validateCurrency,
   validateECTransactionId,
   validateInitialOrPendingTransaction,
+  validateInitialRefundTransaction,
   validatePayment,
   validatePaymentTypeAvailability,
-  validatePendingTransaction,
   validatePrivateCustomer,
   validateRefundAmountFormat,
   validateRefundAmountLeft,
@@ -440,28 +440,14 @@ describe('Validation Functions', () => {
     });
   });
 
-  describe('validatePendingTransaction', () => {
-    it('should throw error if pending transaction is missing interactionId', () => {
-      (getPendingTransaction as jest.Mock).mockReturnValue({});
-      const payment: Payment = {} as unknown as Payment;
-
-      expect(() => validatePendingTransaction(payment)).toThrow('Missing pending transaction');
-    });
-
-    it('should not throw error if pending transaction is valid', () => {
-      (getPendingTransaction as jest.Mock).mockReturnValue({ interactionId: 'transaction123' });
-      const payment: Payment = {} as unknown as Payment;
-
-      expect(() => validatePendingTransaction(payment)).not.toThrow();
-    });
-  });
-
   describe('validateSuccessTransaction', () => {
     it('should throw error if success transaction is missing interactionId', () => {
       (getSuccessTransaction as jest.Mock).mockReturnValue({});
       const payment: Payment = {} as unknown as Payment;
 
-      expect(() => validateSuccessTransaction(payment)).toThrow('Missing success transaction');
+      expect(() => validateSuccessTransaction(payment)).toThrow(
+        expect.objectContaining({ code: 'PaymentNotAuthorized', httpErrorStatus: 400 }),
+      );
     });
 
     it('should not throw error if success transaction is valid', () => {
@@ -479,7 +465,7 @@ describe('Validation Functions', () => {
       } as unknown as Payment;
 
       expect(() => validateInitialOrPendingTransaction(payment)).toThrow(
-        'No interactionId found in any initial or pending transaction',
+        expect.objectContaining({ code: 'AuthorizationNotOpen', httpErrorStatus: 400 }),
       );
     });
 
@@ -503,7 +489,7 @@ describe('Validation Functions', () => {
       } as unknown as Payment;
 
       expect(() => validateInitialOrPendingTransaction(payment)).toThrow(
-        'No interactionId found in any initial or pending transaction',
+        expect.objectContaining({ code: 'AuthorizationNotOpen', httpErrorStatus: 400 }),
       );
     });
 
@@ -536,7 +522,9 @@ describe('Validation Functions', () => {
       (getTransaction as jest.Mock).mockReturnValue({});
       const payment: Payment = {} as unknown as Payment;
 
-      expect(() => validateTransaction(payment)).toThrow('Missing transaction');
+      expect(() => validateTransaction(payment)).toThrow(
+        expect.objectContaining({ code: 'PaymentTransactionMissing', httpErrorStatus: 400 }),
+      );
     });
 
     it('should not throw error if pending transaction is valid', () => {
@@ -544,6 +532,16 @@ describe('Validation Functions', () => {
       const payment: Payment = {} as unknown as Payment;
 
       expect(() => validateTransaction(payment)).not.toThrow();
+    });
+  });
+
+  describe('validateInitialRefundTransaction', () => {
+    it('throws RefundTransactionMissing when no refund was added', () => {
+      const payment = { transactions: [] } as unknown as Payment;
+
+      expect(() => validateInitialRefundTransaction(payment, payment)).toThrow(
+        expect.objectContaining({ code: 'RefundTransactionMissing', httpErrorStatus: 400 }),
+      );
     });
   });
 
@@ -585,7 +583,7 @@ describe('Validation Functions', () => {
 
     it('should reject an amount above the payment amount', () => {
       expect(() => validateRefundAmountLeft(paymentWith(), 10001)).toThrow(
-        'The refund amount cannot be greater than the payment amount minus the refunds that did not fail',
+        expect.objectContaining({ code: 'RefundAmountExceeded', httpErrorStatus: 400 }),
       );
     });
 
@@ -597,10 +595,14 @@ describe('Validation Functions', () => {
 
       expect(() => validateRefundAmountLeft(payment, 1001)).toThrow(
         expect.objectContaining({
-          code: 'InvalidRefundAmount',
+          code: 'RefundsPending',
           httpErrorStatus: 400,
-          message: expect.stringContaining('docs/RefundPayment.md#process'),
-          fields: { openRefunds: [{ transactionId: 'refund-open', state: 'Initial', centAmount: 6000 }] },
+          message: expect.not.stringContaining('docs/'),
+          fields: {
+            openRefundCentAmount: 6000,
+            currencyCode: 'EUR',
+            openRefunds: [{ transactionId: 'refund-open', state: 'Initial', centAmount: 6000 }],
+          },
         }),
       );
     });
@@ -612,11 +614,40 @@ describe('Validation Functions', () => {
       );
 
       expect(() => validateRefundAmountLeft(payment, 2000)).toThrow(
-        expect.objectContaining({ code: 'InvalidRefundAmount', fields: undefined }),
+        expect.objectContaining({ code: 'RefundAmountExceeded', fields: undefined }),
       );
       expect(() => validateRefundAmountLeft(payment, 1000)).toThrow(
         expect.objectContaining({
-          fields: { openRefunds: [{ transactionId: 'refund-open', state: 'Pending', centAmount: 500 }] },
+          code: 'RefundsPending',
+          fields: {
+            openRefundCentAmount: 500,
+            currencyCode: 'EUR',
+            openRefunds: [{ transactionId: 'refund-open', state: 'Pending', centAmount: 500 }],
+          },
+        }),
+      );
+    });
+
+    it('should sum only the open refunds when they are in mixed states', () => {
+      const payment = paymentWith(
+        { ...refund(CTTransactionState.Success, 2000), id: 'refund-done' },
+        { ...refund(CTTransactionState.Initial, 3000), id: 'refund-initial' },
+        { ...refund(CTTransactionState.Pending, 1000), id: 'refund-pending' },
+        { ...refund(CTTransactionState.Failure, 4000), id: 'refund-failed' },
+      );
+
+      expect(() => validateRefundAmountLeft(payment, 5000)).toThrow(
+        expect.objectContaining({
+          code: 'RefundsPending',
+          httpErrorStatus: 400,
+          fields: expect.objectContaining({
+            openRefundCentAmount: 4000,
+            currencyCode: 'EUR',
+            openRefunds: [
+              expect.objectContaining({ state: 'Initial', centAmount: 3000 }),
+              expect.objectContaining({ state: 'Pending', centAmount: 1000 }),
+            ],
+          }),
         }),
       );
     });
@@ -631,7 +662,7 @@ describe('Validation Functions', () => {
 
       expect(() => validateRefundAmountLeft(payment, 4000)).not.toThrow();
       expect(() => validateRefundAmountLeft(payment, 4001)).toThrow(
-        expect.objectContaining({ code: 'InvalidRefundAmount', httpErrorStatus: 400 }),
+        expect.objectContaining({ code: 'RefundsPending', httpErrorStatus: 400 }),
       );
     });
   });

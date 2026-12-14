@@ -86,7 +86,6 @@ jest.mock('../../src/validators/payment.validators', () => ({
     '../../src/validators/payment.validators',
   ).paymentTypeNotAvailableError,
   validatePayment: jest.fn(),
-  validatePendingTransaction: jest.fn(),
   validateSuccessTransaction: jest.fn(),
   validateTransaction: jest.fn(),
   validateInitialOrPendingTransaction: jest.fn(),
@@ -1080,10 +1079,13 @@ describe('Payment handlers', () => {
 
       it('should cancel an expired transaction', async () => {
         const expired = new Errorx({
-          code: 'CONSTRAINT_VIOLATION',
+          code: 'TransactionLookupFailed',
           message: 'CONSTRAINT_VIOLATION',
           httpErrorStatus: 400,
-          fields: [{ field: 'decision', message: 'The decision for transaction with id ec is invalid' }],
+          fields: {
+            title: 'CONSTRAINT_VIOLATION',
+            violations: [{ field: 'decision', message: 'The decision for transaction with id ec is invalid' }],
+          },
         });
         // @ts-expect-error mocked
         (initEasyCreditClient as jest.Mock).mockReturnValue({ getPayment: jest.fn().mockRejectedValue(expired) });
@@ -1100,10 +1102,10 @@ describe('Payment handlers', () => {
         const pending = { ...openPayment.transactions[0], state: CTTransactionState.Pending };
         (validateInitialOrPendingTransaction as jest.Mock).mockReturnValue(pending);
         const expired = new Errorx({
-          code: 'CONSTRAINT_VIOLATION',
+          code: 'TransactionLookupFailed',
           message: 'CONSTRAINT_VIOLATION',
           httpErrorStatus: 400,
-          fields: [{ field: 'decision', message: 'invalid' }],
+          fields: { title: 'CONSTRAINT_VIOLATION', violations: [{ field: 'decision', message: 'invalid' }] },
         });
         // @ts-expect-error mocked
         (initEasyCreditClient as jest.Mock).mockReturnValue({ getPayment: jest.fn().mockRejectedValue(expired) });
@@ -1113,7 +1115,11 @@ describe('Payment handlers', () => {
       });
 
       it('should still fail on any other easyCredit error', async () => {
-        const outage = new Errorx({ code: 'Unknown Error', message: 'An error occurred', httpErrorStatus: 503 });
+        const outage = new Errorx({
+          code: 'TransactionLookupFailed',
+          message: 'An error occurred',
+          httpErrorStatus: 503,
+        });
         // @ts-expect-error mocked
         (initEasyCreditClient as jest.Mock).mockReturnValue({ getPayment: jest.fn().mockRejectedValue(outage) });
 

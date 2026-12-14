@@ -396,12 +396,13 @@ describe.each(['INSTALLMENT_PAYMENT', 'BILL_PAYMENT', 'easycredit', undefined])(
       it.each([
         ['a timeout', new DOMException('aborted', 'TimeoutError'), 504],
         ['a network error', new TypeError('fetch failed'), 502],
-      ])('answers %s of the booking read with CaptureFailed', async (_name, error, status) => {
+      ])('answers %s of the booking read with MerchantTransactionLookupFailed', async (_name, error, status) => {
         mock(getPaymentById).mockResolvedValue(buildPayment(method, [pendingCharge(minutesAgo(1))]));
         client.getMerchantTransaction.mockRejectedValue(error);
 
         await expect(handleCapturePayment(PAYMENT_ID)).rejects.toMatchObject({
-          code: 'CaptureFailed',
+          code: 'MerchantTransactionLookupFailed',
+          message: 'Transaction lookup failed',
           httpErrorStatus: status,
         });
         expect(updatePayment).not.toHaveBeenCalled();
@@ -491,19 +492,23 @@ describe.each(['INSTALLMENT_PAYMENT', 'BILL_PAYMENT', 'easycredit', undefined])(
       it.each([
         ['a timeout', new DOMException('aborted', 'TimeoutError'), 504],
         ['a network error', new TypeError('fetch failed'), 502],
-      ])('answers %s of the booking read after a failed capture with CaptureFailed', async (_name, error, status) => {
-        mock(getPaymentById).mockResolvedValue(
-          buildPayment(method, [{ id: 'charge-1', type: 'Charge', state: 'Failure' }]),
-        );
-        client.getMerchantTransaction.mockRejectedValue(error);
+      ])(
+        'answers %s of the booking read after a failed capture with MerchantTransactionLookupFailed',
+        async (_name, error, status) => {
+          mock(getPaymentById).mockResolvedValue(
+            buildPayment(method, [{ id: 'charge-1', type: 'Charge', state: 'Failure' }]),
+          );
+          client.getMerchantTransaction.mockRejectedValue(error);
 
-        await expect(handleCapturePayment(PAYMENT_ID)).rejects.toMatchObject({
-          code: 'CaptureFailed',
-          httpErrorStatus: status,
-        });
-        expect(updatePayment).not.toHaveBeenCalled();
-        expect(client.capturePayment).not.toHaveBeenCalled();
-      });
+          await expect(handleCapturePayment(PAYMENT_ID)).rejects.toMatchObject({
+            code: 'MerchantTransactionLookupFailed',
+            message: 'Transaction lookup failed',
+            httpErrorStatus: status,
+          });
+          expect(updatePayment).not.toHaveBeenCalled();
+          expect(client.capturePayment).not.toHaveBeenCalled();
+        },
+      );
     });
 
     it('ignores the capture when a parallel request added its Charge first', async () => {
@@ -527,18 +532,22 @@ describe.each(['INSTALLMENT_PAYMENT', 'BILL_PAYMENT', 'easycredit', undefined])(
     it.each([
       ['a timeout', new DOMException('aborted', 'TimeoutError'), 504],
       ['a network error', new TypeError('fetch failed'), 502],
-    ])('answers %s of the status read with CaptureFailed and adds no Charge', async (_name, error, status) => {
-      mock(getPaymentById).mockResolvedValue(buildPayment(method));
-      client.getPayment.mockRejectedValue(error);
+    ])(
+      'answers %s of the status read with TransactionLookupFailed and adds no Charge',
+      async (_name, error, status) => {
+        mock(getPaymentById).mockResolvedValue(buildPayment(method));
+        client.getPayment.mockRejectedValue(error);
 
-      await expect(handleCapturePayment(PAYMENT_ID)).rejects.toMatchObject({
-        code: 'CaptureFailed',
-        httpErrorStatus: status,
-        cause: error,
-      });
-      expect(updatePayment).not.toHaveBeenCalled();
-      expect(client.capturePayment).not.toHaveBeenCalled();
-    });
+        await expect(handleCapturePayment(PAYMENT_ID)).rejects.toMatchObject({
+          code: 'TransactionLookupFailed',
+          message: 'Transaction lookup failed',
+          httpErrorStatus: status,
+          cause: error,
+        });
+        expect(updatePayment).not.toHaveBeenCalled();
+        expect(client.capturePayment).not.toHaveBeenCalled();
+      },
+    );
 
     it.each([401, 403])('passes a %s of the status read on and adds no Charge', async (status) => {
       const authError = new Errorx({ code: 'Unauthorized', message: 'Unauthorized', httpErrorStatus: status });
@@ -809,7 +818,14 @@ describe.each(['INSTALLMENT_PAYMENT', 'BILL_PAYMENT', 'easycredit', undefined])(
       expect(client.refundPayment).not.toHaveBeenCalled();
     });
 
-    it.each([0, -1, 100.01, 10.005, 0.001])(
+    it('rejects a refund above the payment amount without calling easyCredit', async () => {
+      mock(getPaymentById).mockResolvedValue(buildPayment(method));
+
+      await expect(handleRefundPayment(PAYMENT_ID, 100.01)).rejects.toMatchObject({ code: 'RefundAmountExceeded' });
+      expect(client.refundPayment).not.toHaveBeenCalled();
+    });
+
+    it.each([0, -1, 10.005, 0.001])(
       'TEBA-223: rejects the refund amount %s without calling easyCredit',
       async (amount) => {
         mock(getPaymentById).mockResolvedValue(buildPayment(method));
@@ -862,7 +878,7 @@ describe.each(['INSTALLMENT_PAYMENT', 'BILL_PAYMENT', 'easycredit', undefined])(
         mock(getPaymentById).mockResolvedValue(payment);
         client.getMerchantTransaction.mockResolvedValue({ bookings: [refundBooking('other', 'DONE')] });
 
-        await expect(handleRefundPayment(PAYMENT_ID, 60)).rejects.toMatchObject({ code: 'InvalidRefundAmount' });
+        await expect(handleRefundPayment(PAYMENT_ID, 60)).rejects.toMatchObject({ code: 'RefundsPending' });
         expect(updatePayment).not.toHaveBeenCalled();
       });
 
@@ -872,7 +888,7 @@ describe.each(['INSTALLMENT_PAYMENT', 'BILL_PAYMENT', 'easycredit', undefined])(
         );
         client.getMerchantTransaction.mockResolvedValue({ transactionId: EC_TX_ID });
 
-        await expect(handleRefundPayment(PAYMENT_ID, 60)).rejects.toMatchObject({ code: 'InvalidRefundAmount' });
+        await expect(handleRefundPayment(PAYMENT_ID, 60)).rejects.toMatchObject({ code: 'RefundsPending' });
         expect(updatePayment).not.toHaveBeenCalled();
         expect(log.warn).toHaveBeenCalledWith(
           'easyCredit sent the transaction without bookings, open refunds stay open',
@@ -982,7 +998,7 @@ describe.each(['INSTALLMENT_PAYMENT', 'BILL_PAYMENT', 'easycredit', undefined])(
         ]),
       );
 
-      await expect(handleRefundPayment(PAYMENT_ID, 10.01)).rejects.toMatchObject({ code: 'InvalidRefundAmount' });
+      await expect(handleRefundPayment(PAYMENT_ID, 10.01)).rejects.toMatchObject({ code: 'RefundsPending' });
       expect(client.refundPayment).not.toHaveBeenCalled();
     });
   });

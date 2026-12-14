@@ -23,6 +23,21 @@ Each item says who must act. The steps are in [Upgrade to 1.2.0](#upgrade-to-120
 - **Shops that let the shopper change the address after Create Payment: these orders now fail.** An example is a review page after the easyCredit page. Authorization refuses the order with `400 AddressChangedAfterApproval`. Before, the connector authorized the payment with an address that easyCredit did not approve. Let the shopper change the address only before Create Payment, see [Lock the address](docs/CommercetoolsFrontendIntegration.md#lock-the-address).
 - **All shops with a back office or BFF that calls capture or refund: a missing scope returns `403`.** A valid token without `manage_payments`, `manage_checkout_payment_intents` or `manage_project` now gets `403 insufficient_scope`, not `401 invalid_token`. Handle both. The 1.1.0 notes that say "`401 invalid_token` means a missing scope" no longer apply.
 - **All shops: an invalid setting stops the connector.** `EXPRESS_BUTTON_ENABLED` must be `0` or `1`. `EXPRESS_BUTTON_VISIBILITY` must be `PDP_AND_CART`, `PDP` or `CART`. Another value stops the processor, also for shops without express and for the regular checkout. If you do not use express, leave both settings unset. An invalid value of the new settings `WIDGET_VISIBILITY`, `CAPTURE_TRIGGER` or `REDIRECT_ALLOWED_HOSTS` also stops the processor. Check each value before you set it. See [Invalid settings](processor/README.md#invalid-settings).
+- **Shops that select an action by error code: codes changed.** Before, some codes covered conditions that need different shop actions. These codes are now split. Each code now has a constant value. The HTTP statuses do not change. These codes changed:
+
+  | Old | New | Endpoints |
+  | --- | --- | --- |
+  | `InvalidRefundAmount` for an amount that is too high | `RefundAmountExceeded`, `RefundsPending` | Refund Payment |
+  | `InvalidPaymentTransaction` | `PaymentTransactionMissing` | Authorize Payment, Get Payment |
+  | `InvalidPaymentTransaction` | `AuthorizationNotOpen` | Cancel Payment |
+  | `InvalidPaymentTransaction` | `PaymentNotAuthorized` | Capture Payment, Refund Payment |
+  | `InvalidPaymentTransaction` | `RefundTransactionMissing` | Refund Payment |
+  | The commercetools status as a number, for example `404` or `409` | `PaymentNotFound`, `CartNotFound`, `ConcurrentModification`, `CommercetoolsError` | All endpoints |
+  | The easyCredit `title`, or `Unknown Error` | One code for each easyCredit request: `TransactionCreationFailed`, `TransactionLookupFailed`, `MerchantTransactionLookupFailed`, `AuthorizationFailed`, `CaptureFailed`, `IntegrationCheckFailed` (health check, `GET /operations/health-check`) | All endpoints that call easyCredit |
+  | `CaptureFailed` for a lookup that failed on the network | `TransactionLookupFailed`, `MerchantTransactionLookupFailed` | Capture Payment |
+  | The Fastify default body for an unknown path | `RouteNotFound` | Each path that is not an endpoint |
+
+  For an easyCredit error, `fields` is now an object with `title` and `violations`. Before, `fields` was the list of `violations`. `RefundsPending` has `fields.openRefundCentAmount` and `fields.currencyCode` in addition to `fields.openRefunds`. For all codes, see [Error codes](docs/ErrorCodes.md).
 - **Shops that read cart update errors: the commercetools message is gone.** A failed cart update returns only `code` and `field` for each error. The commercetools message can quote the data of the shopper, so the connector removes the message.
 - **TypeScript shops that use the widget: `mount()` returns `Promise<boolean>`.** Before, the method returned `Promise<void>`. Code that only awaits the promise does not change. The promise resolves `true` when the widget has rendered, or 5 seconds after the component added the widget without a render. In the second case, the widget still shows when the easyCredit script arrives later. The promise resolves `false` when no widget shows.
 - **Shops with only pay by invoice (`INSTALLMENT_PAYMENT_ENABLED=0`): no payment type switch.** `paymentSwitchPossible` is `true` only when both payment types are on. If `INSTALLMENT_PAYMENT_ENABLED=0`, easyCredit no longer offers the switch to installment payment.
@@ -38,9 +53,10 @@ Do the steps in this order. Each item has a label: **All shops**, **Optional** o
    2. **All shops. Payment custom type key.** Check the key of the payment custom type. The key must be free, or its type must include `payment` in `resourceTypeIds`. See [Details for 1.2.0](#details-for-120). The post-deploy script creates the payment custom type in every shop, also without express.
    3. **All shops. Authorize errors.** If authorize refuses a changed cart, follow [Restart after a failed authorization](docs/CommercetoolsFrontendIntegration.md#restart-after-a-failed-authorization). See [Breaking changes in 1.2.0](#breaking-changes-in-120). Your shop can let the shopper change the address after Create Payment, for example on a review page. Then make the address read-only from Create Payment on. See [Lock the address](docs/CommercetoolsFrontendIntegration.md#lock-the-address). Without this change, these orders fail after the deploy.
    4. **All shops. Capture and refund errors.** If your back office or BFF handles `401` from capture or refund, also handle `403 insufficient_scope`.
-   5. **All shops. Express settings.** If `EXPRESS_BUTTON_ENABLED` or `EXPRESS_BUTTON_VISIBILITY` is set, check its value. If you do not use express, leave both settings unset.
-   6. **Optional. Scopes.** To send the account creation date of logged-in customers, create a new connector API client. Give it the current scopes and `view_customers`. Then change `CTP_CLIENT_ID`, `CTP_CLIENT_SECRET` and `CTP_SCOPES` together. If `CTP_SCOPES` names a scope that the client does not have, the connector gets no token. Then every call fails. Express payments then send this date. See [Create Express Payment](docs/CreateExpressPayment.md). The connector API client needs no other new scope. Express gets the shipping methods that match the cart, and the required scope `manage_orders` covers this. Only capture on shipment state needs a new scope, see step 3.5.
-   7. **All shops. Select the deploy time.** Deploy at a time with few checkouts, as for 1.1.0.
+   5. **Shops that select an action by error code. Error codes.** Make your shop code accept the old and the new codes of [Breaking changes in 1.2.0](#breaking-changes-in-120). Your current shop code runs against 1.2.0 until the shop deploy in step 4. After step 4, you can remove the old codes. If your shop reads the `fields` of easyCredit errors, accept the old and the new format. See [Error codes](docs/ErrorCodes.md).
+   6. **All shops. Express settings.** If `EXPRESS_BUTTON_ENABLED` or `EXPRESS_BUTTON_VISIBILITY` is set, check its value. If you do not use express, leave both settings unset.
+   7. **Optional. Scopes.** To send the account creation date of logged-in customers, create a new connector API client. Give it the current scopes and `view_customers`. Then change `CTP_CLIENT_ID`, `CTP_CLIENT_SECRET` and `CTP_SCOPES` together. If `CTP_SCOPES` names a scope that the client does not have, the connector gets no token. Then every call fails. Express payments then send this date. See [Create Express Payment](docs/CreateExpressPayment.md). The connector API client needs no other new scope. Express gets the shipping methods that match the cart, and the required scope `manage_orders` covers this. Only capture on shipment state needs a new scope, see step 3.5.
+   8. **All shops. Select the deploy time.** Deploy at a time with few checkouts, as for 1.1.0.
 2. **Deploy the processor and the enabler together.** Deploy release `1.2.0` to the existing deployment. Use the procedure of step 2 of the 1.1.0 [upgrade checklist](#upgrade-checklist). Use [Redeploy](https://docs.commercetools.com/connect/deployments#redeploy) with `updateConnector: true`. Do not set `skipScripts` to `true`.
 
    For an organization connector, first set the release tag of 1.2.0 with Set Repository. Send the stored `repository.url` without a change, and change only `tag`. Then publish the connector again.
@@ -83,7 +99,7 @@ Do the steps in this order. Each item has a label: **All shops**, **Optional** o
 
 Deploy 1.2.0 directly, without a deploy of 1.1.0 first. Do the steps of the 1.1.0 [upgrade checklist](#upgrade-checklist) and of [From 1.1.0](#from-110) in this order:
 
-1. **Before the deploy.** Do steps 1.1 to 1.8 of the 1.1.0 checklist. Then do steps 1.1 to 1.6 of [From 1.1.0](#from-110).
+1. **Before the deploy.** Do steps 1.1 to 1.8 of the 1.1.0 checklist. Then do steps 1.1 to 1.7 of [From 1.1.0](#from-110).
 
    In 1.1.0 step 1.1, a token without the scope gets `403 insufficient_scope`, not `401 invalid_token`. Add each field of the table in [Details for 1.2.0](#details-for-120) that your type does not have. For a 1.0.x type, these are `easyCreditInterest`, `easyCreditTotalValue` and the three fields of 1.2.0. In 1.1.0 step 1.8, `paymentSwitchPossible` is now `true` only when both payment types are on. See [Breaking changes in 1.2.0](#breaking-changes-in-120).
 
@@ -174,6 +190,7 @@ Deploy 1.2.0 directly, without a deploy of 1.1.0 first. Do the steps of the 1.1.
 
 ### Changed
 
+- **Breaking: new error codes.** Codes that covered conditions with different shop actions are now split, and each code has a constant value. Codes changed for refunds, payment states, commercetools errors and easyCredit errors. The new page [Error codes](docs/ErrorCodes.md) lists all codes. See [Breaking changes in 1.2.0](#breaking-changes-in-120).
 - **Breaking: a missing scope on capture and refund returns `403`.** See [Breaking changes in 1.2.0](#breaking-changes-in-120), [Capture Payment](docs/CapturePayment.md) and [Refund Payment](docs/RefundPayment.md).
 - **Widget amount.** For an amount of `0` or less, the widget makes no request and shows nothing. A widget of an earlier mount in the container is removed.
 - **Widget mount.** `mount()` of the widget now resolves `true` or `false`, see [Breaking changes in 1.2.0](#breaking-changes-in-120). A new mount replaces the widget of an earlier mount in the same container. So the shop no longer needs to clear the container, see [Widget component](docs/WebComponents.md#widget-component).

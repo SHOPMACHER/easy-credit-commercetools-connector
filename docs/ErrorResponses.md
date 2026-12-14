@@ -2,7 +2,7 @@
 
 For the terms, see [Terms](./CommercetoolsFrontendIntegration.md#terms).
 
-Every endpoint of the processor returns errors in the same JSON format. This page describes the format. Each endpoint page lists its error codes and the action of the shop for each code.
+Every endpoint of the processor returns errors in the same JSON format. This page describes the format. Each endpoint page lists its error codes and the action of the shop for each code. [Error codes](./ErrorCodes.md) lists all codes on one page.
 
 ## Format
 
@@ -43,9 +43,24 @@ Every endpoint of the processor returns errors in the same JSON format. This pag
 
 - If the response has more than one entry in `errors`, examine each entry. Do not use only `errors[0].code`. For example, [Get Payment Method](./GetPaymentMethod.md#error-responses) returns `InvalidBillingAddress`, `InvalidShippingAddress` and `AddressesUnmatched` in one response if the cart has no addresses.
 - All entries of one response have the same HTTP status.
-- If commercetools returns an error to the connector, the connector passes it on. Then `code` is the HTTP status as a number, for example `404` or `409`. `fields` is then a list of the commercetools errors, for example with `ResourceNotFound` or `ConcurrentModification`.
+- If commercetools returns an error to the connector, the connector returns its own code, see [commercetools errors](#commercetools-errors).
 - `503 EasyCreditUnavailable` has the header `Retry-After` with the seconds until the next attempt. No other error has this header.
+- If the method and the path of a request do not match an endpoint, the processor returns `404 RouteNotFound`.
 - If the processor gets an error that it does not expect, it returns `500` with the code `General`. This also occurs for a request with the header `Content-Type: application/json` and no body. Exception: [Express Return](./ExpressReturn.md) accepts this request.
+
+## commercetools errors
+
+If commercetools refuses a read or a write of the connector, the connector returns one of these codes:
+
+| commercetools answer | Status | Code |
+| --- | --- | --- |
+| `404` or `ResourceNotFound` for a payment | `404` | `PaymentNotFound` |
+| `404` or `ResourceNotFound` for a cart | `404` | `CartNotFound` |
+| `404` or `ResourceNotFound` for another resource | `404` | `CommercetoolsError` |
+| `409` or `ConcurrentModification` | `409` | `ConcurrentModification` |
+| Another error, also a network error | The commercetools status, or `500` if there is no status | `CommercetoolsError` |
+
+If commercetools sent a list of errors, `fields` holds this list, for example with `ResourceNotFound`. For a failed cart update, each entry has only `code` and `field`.
 
 ## Authentication errors
 

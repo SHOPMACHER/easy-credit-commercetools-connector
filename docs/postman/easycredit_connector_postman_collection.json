@@ -1116,7 +1116,7 @@
 								}
 							],
 							"cookie": [],
-							"body": "{\n    \"message\": \"Capture failed\",\n    \"statusCode\": 502,\n    \"errors\": [\n        {\n            \"code\": \"CaptureFailed\",\n            \"message\": \"Capture failed\"\n        }\n    ]\n}"
+							"body": "{\n    \"message\": \"Transaction lookup failed\",\n    \"statusCode\": 502,\n    \"errors\": [\n        {\n            \"code\": \"TransactionLookupFailed\",\n            \"message\": \"Transaction lookup failed\"\n        }\n    ]\n}"
 						}
 					]
 				},
@@ -1160,7 +1160,7 @@
 					},
 					"response": [
 						{
-							"name": "Invalid refund amount",
+							"name": "Refund amount exceeded",
 							"originalRequest": {
 								"auth": {
 									"type": "oauth2",
@@ -1206,7 +1206,7 @@
 								}
 							],
 							"cookie": [],
-							"body": "{\n    \"message\": \"The refund amount cannot be greater than the payment amount minus the refunds that did not fail\",\n    \"statusCode\": 400,\n    \"errors\": [\n        {\n            \"code\": \"InvalidRefundAmount\",\n            \"message\": \"The refund amount cannot be greater than the payment amount minus the refunds that did not fail\"\n        }\n    ]\n}"
+							"body": "{\n    \"message\": \"The refund amount cannot be greater than the payment amount minus the refunds that did not fail\",\n    \"statusCode\": 400,\n    \"errors\": [\n        {\n            \"code\": \"RefundAmountExceeded\",\n            \"message\": \"The refund amount cannot be greater than the payment amount minus the refunds that did not fail\"\n        }\n    ]\n}"
 						}
 					]
 				}

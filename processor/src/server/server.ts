@@ -4,7 +4,9 @@ import fastifyFormBody from '@fastify/formbody';
 import Fastify from 'fastify';
 import { join } from 'path';
 import { requestContextPlugin } from '../libs/fastify/context/context';
+import { ConnectorError } from '../libs/fastify/connector-error';
 import { errorHandler } from '../libs/fastify/error-handler';
+import { ErrorCode } from '../utils/constant.utils';
 import { parse as queryStringParse } from 'node:querystring';
 
 /**
@@ -21,6 +23,20 @@ export const setupFastify = async () => {
 
   // Setup error handler
   server.setErrorHandler(errorHandler);
+
+  // Unknown routes get the same error body as every other error. Logged at debug only: scanners hit the public URL.
+  server.setNotFoundHandler((req, reply) =>
+    errorHandler(
+      new ConnectorError({
+        code: ErrorCode.RouteNotFound,
+        message: 'Route not found',
+        httpErrorStatus: 404,
+        skipLog: true,
+      }),
+      req,
+      reply,
+    ),
+  );
 
   // Enable CORS
   await server.register(cors, {

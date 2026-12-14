@@ -9,19 +9,20 @@ import {
   SessionHeaderAuthenticationHook,
 } from '@commercetools/connect-payments-sdk';
 import { signRedirectUrl } from '../../src/utils/redirect.utils';
+import { addErrorCodeCheck } from '../helpers/error-code.hook';
 import { errorHandler } from '../../src/libs/fastify/error-handler';
 
 // Mocks for imported service functions
 jest.mock('../../src/services/payment.service', () => ({
   handleAuthorizePayment: jest.fn(),
   handleCancelPayment: jest.fn(),
-  TRANSACTION_IS_AUTHORIZED: 'TransactionIsAuthorized',
 }));
 
 jest.mock('../../src/libs/logger');
 
 describe('webhookRoute', () => {
   const app = fastify({ logger: false });
+  addErrorCodeCheck(app);
 
   beforeAll(async () => {
     app.setErrorHandler(errorHandler);

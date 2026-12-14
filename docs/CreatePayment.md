@@ -111,6 +111,8 @@ Status: `201 Created`.
 <a id="error-response-400"></a>
 ## Error responses
 
+For all codes on one page, see [Error codes](./ErrorCodes.md).
+
 | Status | Code | Cause | After the call | Shop action |
 | --- | --- | --- | --- | --- |
 | `400`, `503` | The cart and availability codes, for example `InvalidAmount`, `PaymentTypeNotAvailable` or `AddressesUnmatched` | The cart or the selected payment type fails a check. The codes and their order are the same as in [Get Payment Method](./GetPaymentMethod.md#error-responses). The `InvalidField` row of that table is for the query parameter and does not apply here. | No new payment. See [Cleanup after a failure](#cleanup-after-a-failure). | See [Get Payment Method](./GetPaymentMethod.md#error-responses). |
@@ -119,10 +121,10 @@ Status: `201 Created`.
 | `400` | `InvalidJsonInput` | A body value is not in its list, for example an unknown `paymentType`, or the connector cannot convert it to the right type. | No change. | Do not retry. Fix the request. |
 | `400` | `PaymentInProgress` | The cart holds an earlier easyCredit attempt that the connector cannot discard. | No new payment. The earlier attempt and the cart do not change. | See [Payment in progress](#payment-in-progress). |
 | `400` | `TransactionNotSuccess` | easyCredit answered the new transaction with a negative decision. The message is the `decisionOutcomeText`. | The new payment stays on the cart. Its `Authorization` transaction is `Failure`. | Show the message. The shopper can select another payment method. |
-| `404` | `404`, with `ResourceNotFound` in `fields` | No cart exists for `cartId`. | No change. | Do not retry. Send the ID of an existing cart. |
-| `504` | `504` | A payment API extension of another app in the commercetools project is too slow, see [Timeout of a payment API extension](#timeout-of-a-payment-api-extension). | No new payment. See [Cleanup after a failure](#cleanup-after-a-failure). | Give each payment API extension a `condition` for its own `paymentInterface`. |
-| The status from easyCredit, for example `5xx` | The `title` that easyCredit sent | easyCredit refused or failed the create request. | No new payment. See [Cleanup after a failure](#cleanup-after-a-failure). | Show an error. The shopper can submit the payment method again. |
-| commercetools status, for example `409` | The status as a number | commercetools refused a read or a write of the connector, for example `addPayment` while another request changed the cart. | The connector cleans up, see [Cleanup after a failure](#cleanup-after-a-failure). | Call again for a `409` or a `5xx`. Otherwise do not retry. |
+| `404` | `CartNotFound` | No cart exists for `cartId`. | No change. | Do not retry. Send the ID of an existing cart. |
+| `504` | `CommercetoolsError` | A payment API extension of another app in the commercetools project is too slow, see [Timeout of a payment API extension](#timeout-of-a-payment-api-extension). | No new payment. See [Cleanup after a failure](#cleanup-after-a-failure). | Give each payment API extension a `condition` for its own `paymentInterface`. |
+| The status from easyCredit, for example `5xx` | `TransactionCreationFailed` | easyCredit refused or failed the create request. | No new payment. See [Cleanup after a failure](#cleanup-after-a-failure). | Show an error. The shopper can submit the payment method again. |
+| commercetools status, for example `409` | `ConcurrentModification` or `CommercetoolsError`, see [commercetools errors](./ErrorResponses.md#commercetools-errors) | commercetools refused a read or a write of the connector, for example `addPayment` while another request changed the cart. | The connector cleans up, see [Cleanup after a failure](#cleanup-after-a-failure). | Call again for a `409` or a `5xx`. Otherwise do not retry. |
 | `401` | `invalid_token` | The session is missing, not valid or expired. | No change. | See [Authentication errors](./ErrorResponses.md#authentication-errors). |
 | `500` | `General` | An unexpected error, for example a request without a body. | No new payment. See [Cleanup after a failure](#cleanup-after-a-failure). | See [Error responses](./ErrorResponses.md#rules-for-the-shop). |
 

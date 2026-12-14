@@ -1,5 +1,6 @@
-import { Cart, Errorx } from '@commercetools/connect-payments-sdk';
+import { Cart } from '@commercetools/connect-payments-sdk';
 import { ShippingMethod } from '@commercetools/platform-sdk';
+import { toCommercetoolsError } from './error.commercetools';
 import { createApiRoot } from '../client/create.client';
 import { log } from '../libs/logger';
 
@@ -39,11 +40,6 @@ export const getMatchingShippingMethods = async (cart: Cart, country?: string): 
       message: error?.body?.message,
     });
 
-    throw new Errorx({
-      code: error?.code as string,
-      message: error?.body?.message as string,
-      httpErrorStatus: error?.statusCode,
-      fields: error?.body?.errors,
-    });
+    throw toCommercetoolsError(error);
   }
 };

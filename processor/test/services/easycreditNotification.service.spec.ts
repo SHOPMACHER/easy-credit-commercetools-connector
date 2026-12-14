@@ -30,7 +30,6 @@ jest.mock('../../src/validators/payment.validators', () => ({
   validateCurrency: jest.fn(),
   validatePaymentTypeAvailability: jest.fn(),
   validatePayment: jest.fn(),
-  validatePendingTransaction: jest.fn(),
   validateSuccessTransaction: jest.fn(),
   validateTransaction: jest.fn(),
   validateInitialOrPendingTransaction: jest.fn(),

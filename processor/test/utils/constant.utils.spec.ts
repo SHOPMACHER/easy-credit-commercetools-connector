@@ -5,6 +5,7 @@ import {
   EASYCREDIT_BOOKING_STATUS_FAILED,
   EASYCREDIT_PARTNER_BASE_API_URL,
   EASYCREDIT_REFUND_BOOKING_TYPE,
+  ErrorCode,
   getPaymentCustomTypeKey,
   LIBRARY_NAME,
   LIBRARY_VERSION,
@@ -69,5 +70,31 @@ describe('Test constant.utils.ts', () => {
         process.env.PAYMENT_CUSTOM_TYPE_KEY = original;
       }
     }
+  });
+
+  test('lists each error code under its own name', () => {
+    for (const [key, value] of Object.entries(ErrorCode)) expect(value).toBe(key);
+  });
+
+  test('keeps the codes that the enabler and shop samples match on', () => {
+    expect(Object.values(ErrorCode)).toEqual(
+      expect.arrayContaining([
+        'PaymentTypeNotAvailable',
+        'InvalidAmount',
+        'EasyCreditUnavailable',
+        'TransactionIsAuthorized',
+        'General',
+      ]),
+    );
+  });
+
+  test('has no code that the spec removes', () => {
+    for (const removed of [
+      'InvalidPaymentTransaction',
+      'CommerceToolsPaymentNotFound',
+      'ShippingModeNotSupported',
+      'Unknown Error',
+    ])
+      expect(Object.values(ErrorCode)).not.toContain(removed);
   });
 });

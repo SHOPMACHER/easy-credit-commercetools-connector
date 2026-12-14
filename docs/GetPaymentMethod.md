@@ -75,6 +75,8 @@ The `200` response reports both payment types. The connector checks the private 
 
 ## Error responses
 
+For all codes on one page, see [Error codes](./ErrorCodes.md).
+
 An error response has no `paymentTypes`. For the cart and availability codes, `fields` has only the `webShopId`, so that the checkout component can show the error. Other errors have other `fields` or no `fields`. If you use the checkout component, it hides the payment method or shows the message, see [Availability](./WebComponents.md#availability). The shop action below is for a shop that calls this endpoint itself.
 
 | Status | Code | Cause | After the call | Shop action |
@@ -91,7 +93,7 @@ An error response has no `paymentTypes`. For the cart and availability codes, `f
 | `400` | `InstallmentPaymentExcludedItems`, `BillPaymentExcludedItems` | The cart has an excluded item for the requested payment type. See [Excluded cart items](#excluded-cart-items). | No change. | Show the message. The shopper can remove the item. |
 | `503` | `InstallmentPaymentCheckFailed`, `BillPaymentCheckFailed` | The connector could not load the excluded product types of the requested payment type from commercetools. It therefore could not check the cart items. | No change. | Show the message. Check the `view_product_types` scope and the processor logs. |
 | `503` | `EasyCreditUnavailable` | The connector has no fresh easyCredit webshop configuration, see [Webshop configuration](#webshop-configuration). | No change. | Hide the payment method. Call again after `Retry-After` seconds. |
-| `404` | `404`, with `ResourceNotFound` in `fields` | No cart exists for `cartId`. | No change. | Do not retry. Send the ID of an existing cart. |
+| `404` | `CartNotFound` | No cart exists for `cartId`. | No change. | Do not retry. Send the ID of an existing cart. |
 | `401` | `invalid_token` | The session is missing, not valid or expired. | No change. | See [Authentication errors](./ErrorResponses.md#authentication-errors). |
 | `500` | `General` | An unexpected error. | No change. | See [Error responses](./ErrorResponses.md#rules-for-the-shop). |
 

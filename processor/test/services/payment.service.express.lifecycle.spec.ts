@@ -475,10 +475,10 @@ describe('express payment lifecycle', () => {
           () =>
             client.getPayment.mockRejectedValue(
               new Errorx({
-                code: 'CONSTRAINT_VIOLATION',
+                code: 'TransactionLookupFailed',
                 message: 'expired',
                 httpErrorStatus: 400,
-                fields: [{ field: 'decision', message: 'invalid' }],
+                fields: { title: 'CONSTRAINT_VIOLATION', violations: [{ field: 'decision', message: 'invalid' }] },
               }),
             ),
         ],

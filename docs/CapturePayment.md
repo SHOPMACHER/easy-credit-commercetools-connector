@@ -74,19 +74,22 @@ The call returns `204 No Content` without a body. A `204` does not always mean t
 
 ## Error responses
 
+For all codes on one page, see [Error codes](./ErrorCodes.md).
+
 | Status | Code | Cause | After the call | Shop action |
 | --- | --- | --- | --- | --- |
 | `400` | `InvalidJsonInput` | The body is not valid, for example a `trackingNumber` longer than 50 characters. | No change. | Do not retry. Fix the request. |
 | `400` | `InvalidPaymentMethod` | The payment is not an easyCredit payment (`paymentMethodInfo.paymentInterface` is not `easycredit`). | No change. | Do not retry. Fix the request. |
-| `400` | `InvalidPaymentTransaction` | The payment has no `Authorization` transaction in state `Success` with an `interactionId`. This is true while the authorization is still `Pending`, for example before the authorize callback arrives. | No transaction change. | Wait for the `Success` state. Then call again. |
+| `400` | `PaymentNotAuthorized` | The payment has no `Authorization` transaction in state `Success` with an `interactionId`. This is true while the authorization is still `Pending`, for example before the authorize callback arrives. | No transaction change. | Wait for the `Success` state. Then call again. |
 | `400` | `TransactionIsNotAuthorized` | The easyCredit transaction is not `AUTHORIZED`. | No transaction change. | Check the transaction in the easyCredit merchant portal. |
-| `404` | `404`, with `ResourceNotFound` in `fields` | No payment exists for `paymentId`. | No change. | Do not retry. Fix the request. |
+| `404` | `PaymentNotFound` | No payment exists for `paymentId`. | No change. | Do not retry. Fix the request. |
 | `400` | `CaptureBookingFailed` | easyCredit failed the capture booking. `fields.reason` holds the easyCredit reason in English, if easyCredit sent one. | `Failure` for a `Pending` `Charge`. Otherwise no transaction change. | Do not retry. See [After a failed capture](#after-a-failed-capture). |
-| `409` | `409`, with `ConcurrentModification` in `fields` | Another request changed the payment while the connector added the `Charge`. The connector sent nothing to easyCredit. | No transaction change. | Call again. |
-| easyCredit `4xx` other than `409` | `title` of the easyCredit response, or `CaptureFailed` | easyCredit rejects the capture (`401`, `403` and `429` included). | `Failure` for a new `Charge`. `Pending` for a `Charge` whose capture the connector sent again. | Call again later. |
-| easyCredit `5xx` | `title` of the easyCredit response, or `CaptureFailed` | easyCredit answers the capture with a server error. easyCredit can still have booked the capture. | `Pending`. | Call again later. |
+| `409` | `ConcurrentModification` | Another request changed the payment while the connector added the `Charge`. The connector sent nothing to easyCredit. | No transaction change. | Call again. |
+| easyCredit `4xx` other than `409` | `CaptureFailed` | easyCredit rejects the capture (`401`, `403` and `429` included). | `Failure` for a new `Charge`. `Pending` for a `Charge` whose capture the connector sent again. | Call again later. |
+| easyCredit `5xx` | `CaptureFailed` | easyCredit answers the capture with a server error. easyCredit can still have booked the capture. | `Pending`. | Call again later. |
 | `502`, `504` | `CaptureFailed` | easyCredit is not reachable or answers the capture with a `2xx` other than `202` (`502`). Or easyCredit does not answer within 10 seconds (`504`). | `Pending`. | Call again later. |
-| easyCredit status, `502`, `504` | `title` of the easyCredit response or `Unknown Error` (easyCredit status), `CaptureFailed` (`502`, `504`) | The connector could not read the easyCredit transaction or its bookings (workflow steps 2 and 3). | No transaction change. | Call again later. |
+| easyCredit status, `502`, `504` | `MerchantTransactionLookupFailed` | The connector could not read the easyCredit bookings (workflow step 2). | No transaction change. | Call again later. |
+| easyCredit status, `502`, `504` | `TransactionLookupFailed` | The connector could not read the easyCredit transaction (workflow step 3). | No transaction change. | Call again later. |
 | `500` | `General` | The connector got an error that it does not expect, for example a request without a body, see [Request](#request). | Unknown. | Check the request. Then call again. |
 | `401`, `403` | `invalid_token`, `insufficient_scope` | See [Authentication errors](./ErrorResponses.md#authentication-errors). | No change. | See [Authentication errors](./ErrorResponses.md#authentication-errors). |
 
@@ -94,7 +97,11 @@ easyCredit captures a transaction only once, so a repeated call cannot capture i
 
 For the rows with a transaction change or "No transaction change", the connector also writes the error into `easyCreditCaptureError`, see [Capture error field](#capture-error-field). The other rows do not write the field. For `404`, the log shows the warning `Could not write the capture error field on the payment`.
 
-A capture that easyCredit rejects: `code` and `message` hold the `title` of the easyCredit response. `fields` holds its `violations`. The values below show only the shape.
+If easyCredit rejects the capture, `code` is `CaptureFailed`. `message` is the easyCredit `title`. `fields` holds the `title` and the `violations`, if easyCredit sent them. If easyCredit sent no `title`, `message` is `Capture failed`. If easyCredit sent no `title` and no `violations`, the error has no `fields`. If easyCredit is not reachable or does not answer, `message` is `Capture failed` and the error has no `fields`.
+
+`TransactionLookupFailed` and `MerchantTransactionLookupFailed` use the same rules, with two differences. If easyCredit sent no `title`, `message` is `An error occurred`. If easyCredit is not reachable or does not answer, `message` is `Transaction lookup failed`.
+
+The values below show only the shape.
 
 ```json
 {
@@ -102,15 +109,18 @@ A capture that easyCredit rejects: `code` and `message` hold the `title` of the 
     "statusCode": 400,
     "errors": [
         {
-            "code": "<easyCredit title>",
+            "code": "CaptureFailed",
             "message": "<easyCredit title>",
-            "fields": [
-                {
-                    "field": "<field>",
-                    "message": "<message in English>",
-                    "messageDE": "<message in German>"
-                }
-            ]
+            "fields": {
+                "title": "<easyCredit title>",
+                "violations": [
+                    {
+                        "field": "<field>",
+                        "message": "<message in English>",
+                        "messageDE": "<message in German>"
+                    }
+                ]
+            }
         }
     ]
 }
@@ -232,10 +242,10 @@ If somebody captured the payment outside the connector, you must record the capt
 
 The payment custom field `easyCreditCaptureError` (type String) shows the last capture error of the payment. The connector writes the field when a capture of an easyCredit payment fails. This applies to the capture API, to [Capture on shipment state](#capture-on-shipment-state) and to a `FAILED` booking notification. Request errors (`400 InvalidJsonInput`, `401`, `403`, `404`) do not write the field.
 
-The value has the format `<code> (<HTTP status>): <message>`. If the message only repeats the code, the value has no `: <message>`. If easyCredit sent a reason or violation messages, the value also has ` Reason: <reason>` at the end. For an error that is not a connector error, the value is only the error message. Examples:
+The value has the format `<code> (<HTTP status>): <message>`. If the message only repeats the code, the value has no `: <message>`. If easyCredit sent a reason or violation messages, the value also has ` Reason: <reason>` at the end. For an easyCredit error, `<message>` is the easyCredit `title`. For an error that is not a connector error, the value is only the error message. Examples:
 
 ```text
-NOT_FOUND (404) Reason: transaction with id <ID> not found
+TransactionLookupFailed (404): NOT_FOUND Reason: transaction with id <ID> not found
 CaptureBookingFailed (400): easyCredit failed the capture of this payment, so no further capture is sent. Check the transaction in the easyCredit merchant portal.
 ```
 
