@@ -1,5 +1,5 @@
-import { Errorx } from '@commercetools/connect-payments-sdk';
 import { Order, OrderUpdateAction } from '@commercetools/platform-sdk';
+import { toCommercetoolsError } from './error.commercetools';
 import { createApiRoot } from '../client/create.client';
 
 export type CustomerOrderHistory = {
@@ -30,24 +30,6 @@ export const getOrderHistoryOfCustomer = async (customerId: string): Promise<Cus
   };
 };
 
-// Callers check httpErrorStatus; the raw SDK error only has statusCode and carries the request, which can hold PII.
-const toErrorx = (error: unknown): Errorx => {
-  const sdkError = error as {
-    code?: unknown;
-    statusCode?: number;
-    message?: string;
-    body?: { message?: string; errors?: unknown };
-  };
-  // A network error has statusCode and code 0.
-  const status = sdkError?.statusCode;
-  return new Errorx({
-    code: typeof sdkError?.code === 'string' && sdkError.code ? sdkError.code : 'CommercetoolsError',
-    message: sdkError?.body?.message ?? sdkError?.message ?? 'commercetools request failed',
-    httpErrorStatus: status && status >= 100 ? status : 500,
-    fields: sdkError?.body?.errors as Record<string, unknown> | undefined,
-  });
-};
-
 export const getOrderByPaymentId = async (paymentId: string): Promise<Order | undefined> => {
   try {
     const {
@@ -58,7 +40,7 @@ export const getOrderByPaymentId = async (paymentId: string): Promise<Order | un
       .execute();
     return results[0];
   } catch (error: unknown) {
-    throw toErrorx(error);
+    throw toCommercetoolsError(error);
   }
 };
 
@@ -71,6 +53,6 @@ export const updateOrder = async (order: Order, actions: OrderUpdateAction[]): P
       .execute();
     return body;
   } catch (error: unknown) {
-    throw toErrorx(error);
+    throw toCommercetoolsError(error);
   }
 };

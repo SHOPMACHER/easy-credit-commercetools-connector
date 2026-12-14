@@ -142,9 +142,9 @@ describe('initEasyCreditClient', () => {
         await easyCreditClient.createPayment(payload);
       } catch (error: any) {
         expect(error).toBeInstanceOf(Errorx);
-        expect(error.code).toBe(mockErrorResponse.title);
+        expect(error.code).toBe('TransactionCreationFailed');
         expect(error.message).toBe(mockErrorResponse.title);
-        expect(error.fields).toEqual(mockErrorResponse.violations);
+        expect(error.fields).toEqual({ title: mockErrorResponse.title, violations: mockErrorResponse.violations });
       }
     });
   });
@@ -204,9 +204,10 @@ describe('initEasyCreditClient', () => {
           new Response(JSON.stringify({ title: 'Transaction not authorizable' }), { status: 400 }),
         );
       await expect(easyCreditClient.authorizePayment('tech123', 'pay1')).rejects.toMatchObject({
-        code: 'Transaction not authorizable',
+        code: 'AuthorizationFailed',
         message: 'Transaction not authorizable',
         httpErrorStatus: 400,
+        fields: { title: 'Transaction not authorizable' },
       });
     });
 
@@ -237,7 +238,8 @@ describe('initEasyCreditClient', () => {
       jest.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({ title: 'Boom' }), { status: 503 }));
 
       await expect(easyCreditClient.authorizePayment('tech123', 'pay1')).rejects.toMatchObject({
-        code: 'Boom',
+        code: 'AuthorizationFailed',
+        message: 'Boom',
         httpErrorStatus: 503,
       });
     });
@@ -342,7 +344,11 @@ describe('initEasyCreditClient', () => {
 
       const promise = easyCreditClient.updatePayment('tech123', payload);
 
-      await expect(promise).rejects.toMatchObject({ code: 'Validation failed', httpErrorStatus: 400 });
+      await expect(promise).rejects.toMatchObject({
+        code: 'TransactionUpdateFailed',
+        message: 'Validation failed',
+        httpErrorStatus: 400,
+      });
       await expect(promise).rejects.not.toBeInstanceOf(ECOutcomeUnknownError);
     });
 
@@ -449,9 +455,9 @@ describe('initEasyCreditClient', () => {
         await easyCreditClient.getPayment(technicalTransactionId);
       } catch (error: any) {
         expect(error).toBeInstanceOf(Errorx);
-        expect(error.code).toBe(mockErrorResponse.title);
+        expect(error.code).toBe('TransactionLookupFailed');
         expect(error.message).toBe(mockErrorResponse.title);
-        expect(error.fields).toEqual(mockErrorResponse.violations);
+        expect(error.fields).toEqual({ title: mockErrorResponse.title, violations: mockErrorResponse.violations });
       }
     });
   });
@@ -505,10 +511,10 @@ describe('initEasyCreditClient', () => {
       // A 4xx is a clear rejection.
       await expect(promise).rejects.not.toBeInstanceOf(ECOutcomeUnknownError);
       await expect(promise).rejects.toMatchObject({
-        code: 'Booking not allowed',
+        code,
         message: 'Booking not allowed',
         httpErrorStatus: 409,
-        fields: violations,
+        fields: { title: 'Booking not allowed', violations },
       });
     });
 
@@ -594,7 +600,7 @@ describe('initEasyCreditClient', () => {
       });
 
       await expect(easyCreditClient.getWebshopInfo()).rejects.toMatchObject({
-        code: 'Unknown Error',
+        code: 'WebshopInfoFailed',
         httpErrorStatus: 401,
       });
     });
@@ -603,7 +609,7 @@ describe('initEasyCreditClient', () => {
       jest.mocked(fetch).mockResolvedValueOnce(new Response('null', { status }));
 
       await expect(easyCreditClient.getWebshopInfo()).rejects.toMatchObject({
-        code: 'Unknown Error',
+        code: 'WebshopInfoFailed',
         httpErrorStatus: status,
       });
     });
@@ -614,7 +620,7 @@ describe('initEasyCreditClient', () => {
         jest.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({ title }), { status: 401 }));
 
         await expect(easyCreditClient.getWebshopInfo()).rejects.toMatchObject({
-          code: 'Unknown Error',
+          code: 'WebshopInfoFailed',
           message: 'An error occurred',
           httpErrorStatus: 401,
         });
@@ -622,22 +628,62 @@ describe('initEasyCreditClient', () => {
     );
   });
 
+  describe('fixed error codes', () => {
+    type Client = ReturnType<typeof initEasyCreditClient>;
+    const calls: Array<[string, string, (client: Client) => Promise<unknown>]> = [
+      ['createPayment', 'TransactionCreationFailed', (c) => c.createPayment({} as ECTransaction)],
+      ['getPayment', 'TransactionLookupFailed', (c) => c.getPayment('ID')],
+      ['getMerchantTransaction', 'MerchantTransactionLookupFailed', (c) => c.getMerchantTransaction('ID')],
+      ['getWebshopInfo', 'WebshopInfoFailed', (c) => c.getWebshopInfo()],
+      ['integrationCheck', 'IntegrationCheckFailed', (c) => c.integrationCheck({})],
+      ['updatePayment', 'TransactionUpdateFailed', (c) => c.updatePayment('ID', {} as never)],
+      ['authorizePayment', 'AuthorizationFailed', (c) => c.authorizePayment('ID', 'o')],
+      ['capturePayment', 'CaptureFailed', (c) => c.capturePayment('ID', 'o')],
+      ['refundPayment', 'RefundFailed', (c) => c.refundPayment('ID', { value: 1, bookingId: 'b' })],
+    ];
+
+    it.each(calls)('%s answers a 400 with %s and moves title and violations to fields', async (_name, code, call) => {
+      const violations = [{ field: 'decision', message: 'x' }];
+      jest
+        .mocked(fetch)
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ title: 'CONSTRAINT_VIOLATION', violations }), { status: 400 }),
+        );
+
+      await expect(call(easyCreditClient)).rejects.toMatchObject({
+        code,
+        httpErrorStatus: 400,
+        message: 'CONSTRAINT_VIOLATION',
+        fields: { title: 'CONSTRAINT_VIOLATION', violations },
+      });
+    });
+
+    it.each(['null', '<html>'])('keeps the fixed code and sets no fields for the error body %s', async (body) => {
+      jest.mocked(fetch).mockResolvedValueOnce(new Response(body, { status: 502 }));
+
+      const error = await easyCreditClient.getPayment('ID').catch((e: unknown) => e);
+
+      expect(error).toMatchObject({ code: 'TransactionLookupFailed', httpErrorStatus: 502 });
+      expect((error as { fields?: unknown }).fields).toBeUndefined();
+    });
+  });
+
   describe('error responses of other endpoints', () => {
     it('should keep the upstream status of a non-JSON health check error', async () => {
       jest.mocked(fetch).mockResolvedValueOnce(new Response('<html>Bad Gateway</html>', { status: 502 }));
 
       await expect(easyCreditClient.integrationCheck({ message: 'test' })).rejects.toMatchObject({
-        code: 'Unknown Error',
+        code: 'IntegrationCheckFailed',
         message: 'An error occurred',
         httpErrorStatus: 502,
       });
     });
 
-    it.each(['', '   '])('should fall back to a generic code if the error title is %j', async (title) => {
+    it.each(['', '   '])('should fall back to the fixed code if the error title is %j', async (title) => {
       jest.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({ title }), { status: 400 }));
 
       await expect(easyCreditClient.getPayment('tech123')).rejects.toMatchObject({
-        code: 'Unknown Error',
+        code: 'TransactionLookupFailed',
         message: 'An error occurred',
         httpErrorStatus: 400,
       });
@@ -698,9 +744,9 @@ describe('initEasyCreditClient', () => {
         await easyCreditClient.getMerchantTransaction(transactionId);
       } catch (error: any) {
         expect(error).toBeInstanceOf(Errorx);
-        expect(error.code).toBe(mockErrorResponse.title);
+        expect(error.code).toBe('MerchantTransactionLookupFailed');
         expect(error.message).toBe(mockErrorResponse.title);
-        expect(error.fields).toEqual(mockErrorResponse.violations);
+        expect(error.fields).toEqual({ title: mockErrorResponse.title, violations: mockErrorResponse.violations });
       }
     });
   });

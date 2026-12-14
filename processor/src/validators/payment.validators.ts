@@ -1,13 +1,9 @@
 import { Address, Cart, Errorx, Payment, Transaction } from '@commercetools/connect-payments-sdk';
 import { compareAddress } from '../utils/commerceTools.utils';
 import { eurToCents } from '../utils/app.utils';
-import { EASYCREDIT_PAYMENT_METHOD } from '../utils/constant.utils';
-import {
-  getAddedTransaction,
-  getPendingTransaction,
-  getSuccessTransaction,
-  getTransaction,
-} from '../utils/payment.utils';
+import { ConnectorError } from '../libs/fastify/connector-error';
+import { EASYCREDIT_PAYMENT_METHOD, ErrorCode } from '../utils/constant.utils';
+import { getAddedTransaction, getSuccessTransaction, getTransaction } from '../utils/payment.utils';
 import {
   CTTransactionState,
   CTTransactionType,
@@ -16,8 +12,8 @@ import {
 } from '../types/payment.types';
 
 export const addressesUnmatchedError = (ecConfig: { webShopId: string }) =>
-  new Errorx({
-    code: 'AddressesUnmatched',
+  new ConnectorError({
+    code: ErrorCode.AddressesUnmatched,
     httpErrorStatus: 400,
     message: 'Liefer- und Rechnungsadresse sind nicht identisch oder nicht in Deutschland.',
     fields: ecConfig,
@@ -31,8 +27,8 @@ export const validateAddresses = (
 ) => {
   if (!billingAddress) {
     errors.push(
-      new Errorx({
-        code: 'InvalidBillingAddress',
+      new ConnectorError({
+        code: ErrorCode.InvalidBillingAddress,
         httpErrorStatus: 400,
         message: 'Rechnungsadresse kann nicht gefunden werden.',
         fields: ecConfig,
@@ -42,8 +38,8 @@ export const validateAddresses = (
 
   if (!shippingAddress) {
     errors.push(
-      new Errorx({
-        code: 'InvalidShippingAddress',
+      new ConnectorError({
+        code: ErrorCode.InvalidShippingAddress,
         httpErrorStatus: 400,
         message: 'Lieferadresse kann nicht gefunden werden.',
         fields: ecConfig,
@@ -62,8 +58,8 @@ export const validateAddresses = (
 
   if (billingAddress && shippingAddress && !isBillingAddressComplete(billingAddress)) {
     errors.push(
-      new Errorx({
-        code: 'InvalidAddress',
+      new ConnectorError({
+        code: ErrorCode.InvalidAddress,
         httpErrorStatus: 400,
         message: 'Die Adresse ist unvollständig oder ungültig.',
         fields: ecConfig,
@@ -79,8 +75,8 @@ const isBillingAddressComplete = (address: Address) =>
 export const validateCurrency = (currencyCode: string, ecConfig: { webShopId: string }, errors: Errorx[]) => {
   if (currencyCode !== 'EUR') {
     errors.push(
-      new Errorx({
-        code: 'InvalidCurrency',
+      new ConnectorError({
+        code: ErrorCode.InvalidCurrency,
         httpErrorStatus: 400,
         message: 'Die einzige verfügbare Währungsoption ist EUR.',
         fields: ecConfig,
@@ -91,8 +87,8 @@ export const validateCurrency = (currencyCode: string, ecConfig: { webShopId: st
 
 // Availability errors are expected on every checkout page load where a payment type is hidden, so they log at debug.
 export const paymentTypeNotAvailableError = (ecConfig: { webShopId: string }) =>
-  new Errorx({
-    code: 'PaymentTypeNotAvailable',
+  new ConnectorError({
+    code: ErrorCode.PaymentTypeNotAvailable,
     httpErrorStatus: 400,
     message: 'Die gewählte easyCredit-Zahlungsart ist für diesen Shop nicht verfügbar.',
     fields: ecConfig,
@@ -100,13 +96,22 @@ export const paymentTypeNotAvailableError = (ecConfig: { webShopId: string }) =>
   });
 
 // The error codes keep the payment type in their name, so a storefront can tell which method was ruled out.
-const EXCLUSION_ERRORS: Record<ECTransactionPaymentType, { prefix: string; label: string }> = {
+const EXCLUSION_ERRORS: Record<
+  ECTransactionPaymentType,
+  {
+    excludedItemsCode: ErrorCode;
+    checkFailedCode: ErrorCode;
+    label: string;
+  }
+> = {
   [ECTransactionPaymentType.ECTransactionInstallmentPayment]: {
-    prefix: 'InstallmentPayment',
+    excludedItemsCode: ErrorCode.InstallmentPaymentExcludedItems,
+    checkFailedCode: ErrorCode.InstallmentPaymentCheckFailed,
     label: 'Der easyCredit-Ratenkauf',
   },
   [ECTransactionPaymentType.ECTransactionBillPayment]: {
-    prefix: 'BillPayment',
+    excludedItemsCode: ErrorCode.BillPaymentExcludedItems,
+    checkFailedCode: ErrorCode.BillPaymentCheckFailed,
     label: 'Die Zahlung per easyCredit-Rechnung',
   },
 };
@@ -127,13 +132,13 @@ export const validatePaymentTypeAvailability = (
   }
 
   const { enabled, exclusion, minAmount, maxAmount } = availability;
-  const { prefix, label } = EXCLUSION_ERRORS[paymentType];
+  const { excludedItemsCode, checkFailedCode, label } = EXCLUSION_ERRORS[paymentType];
 
   // Removing the item is the actionable fix, so it takes precedence over the amount limits.
   if (exclusion === 'cartItems') {
     errors.push(
-      new Errorx({
-        code: `${prefix}ExcludedItems`,
+      new ConnectorError({
+        code: excludedItemsCode,
         httpErrorStatus: 400,
         message: `${label} ist für Gutscheine und andere nicht physische Artikel nicht möglich.`,
         fields: ecConfig,
@@ -146,8 +151,8 @@ export const validatePaymentTypeAvailability = (
   // The amount limits would hide that the cart items could not be checked at all.
   if (exclusion === 'checkFailed') {
     errors.push(
-      new Errorx({
-        code: `${prefix}CheckFailed`,
+      new ConnectorError({
+        code: checkFailedCode,
         httpErrorStatus: 503,
         message: `${label} ist derzeit nicht verfügbar.`,
         fields: ecConfig,
@@ -165,8 +170,8 @@ export const validatePaymentTypeAvailability = (
     (amountInEur < minAmount || amountInEur > maxAmount)
   ) {
     errors.push(
-      new Errorx({
-        code: 'InvalidAmount',
+      new ConnectorError({
+        code: ErrorCode.InvalidAmount,
         httpErrorStatus: 400,
         message: `Die Summe des Warenkorbs muss zwischen ${formatEur(minAmount)}€ und ${formatEur(maxAmount)}€ liegen.`,
         fields: ecConfig,
@@ -193,8 +198,8 @@ export const validatePrivateCustomer = (
 
   if (isCorporateCustomer) {
     errors.push(
-      new Errorx({
-        code: 'CorporateCustomerNotAllowed',
+      new ConnectorError({
+        code: ErrorCode.CorporateCustomerNotAllowed,
         httpErrorStatus: 400,
         message: 'Die Zahlung per easyCredit-Rechnung ist nur für Privatpersonen möglich.',
         fields: ecConfig,
@@ -213,7 +218,7 @@ export const validateShippingDestinations = (
   ecConfig: { webShopId: string },
   errors: Errorx[],
 ) => {
-  if (!billingAddress || errors.some(({ code }) => code === 'AddressesUnmatched')) {
+  if (!billingAddress || errors.some(({ code }) => code === ErrorCode.AddressesUnmatched)) {
     return;
   }
 
@@ -224,22 +229,10 @@ export const validateShippingDestinations = (
 
 export const validatePayment = (payment: Payment) => {
   if (!isEasyCreditPayment(payment)) {
-    throw new Errorx({
-      code: 'InvalidPaymentMethod',
+    throw new ConnectorError({
+      code: ErrorCode.InvalidPaymentMethod,
       httpErrorStatus: 400,
       message: 'Invalid payment method',
-    });
-  }
-};
-
-export const validatePendingTransaction = (payment: Payment) => {
-  const pendingTransaction = getPendingTransaction(payment);
-
-  if (!pendingTransaction?.interactionId) {
-    throw new Errorx({
-      code: 'InvalidPaymentTransaction',
-      httpErrorStatus: 400,
-      message: 'Missing pending transaction',
     });
   }
 };
@@ -248,8 +241,8 @@ export const validateSuccessTransaction = (payment: Payment) => {
   const successTransaction = getSuccessTransaction(payment);
 
   if (!successTransaction?.interactionId) {
-    throw new Errorx({
-      code: 'InvalidPaymentTransaction',
+    throw new ConnectorError({
+      code: ErrorCode.PaymentNotAuthorized,
       httpErrorStatus: 400,
       message: 'Missing success transaction',
     });
@@ -272,8 +265,8 @@ export const validateInitialOrPendingTransaction = (payment: Payment): Transacti
   }
 
   if (!validTransaction) {
-    throw new Errorx({
-      code: 'InvalidPaymentTransaction',
+    throw new ConnectorError({
+      code: ErrorCode.AuthorizationNotOpen,
       httpErrorStatus: 400,
       message: 'No interactionId found in any initial or pending transaction',
     });
@@ -286,8 +279,8 @@ export const validateTransaction = (payment: Payment) => {
   const transaction = getTransaction(payment);
 
   if (!transaction?.interactionId) {
-    throw new Errorx({
-      code: 'InvalidPaymentTransaction',
+    throw new ConnectorError({
+      code: ErrorCode.PaymentTransactionMissing,
       httpErrorStatus: 400,
       message: 'Missing transaction',
     });
@@ -298,8 +291,8 @@ export const validateInitialRefundTransaction = (before: Payment, after: Payment
   const transaction = getAddedTransaction(before, after, CTTransactionType.Refund, CTTransactionState.Initial);
 
   if (!transaction) {
-    throw new Errorx({
-      code: 'InvalidPaymentTransaction',
+    throw new ConnectorError({
+      code: ErrorCode.RefundTransactionMissing,
       httpErrorStatus: 400,
       message: 'Missing initial refund transaction',
     });
@@ -309,7 +302,7 @@ export const validateInitialRefundTransaction = (before: Payment, after: Payment
 };
 
 const invalidRefundAmountError = (message: string) =>
-  new Errorx({ code: 'InvalidRefundAmount', httpErrorStatus: 400, message });
+  new ConnectorError({ code: ErrorCode.InvalidRefundAmount, httpErrorStatus: 400, message });
 
 // Checked before anything is read or written, so a malformed amount costs no easyCredit call. Returns the amount in cents.
 export const validateRefundAmountFormat = (refundAmount: number): number => {
@@ -342,17 +335,21 @@ export const validateRefundAmountLeft = (payment: Payment, refundCents: number):
   const open = refunds.filter(({ state }) => state !== CTTransactionState.Success);
   const openCents = open.reduce((sum, { amount }) => sum + amount.centAmount, 0);
   if (open.length === 0 || refundCents > payment.amountPlanned.centAmount - refundedCents + openCents) {
-    throw invalidRefundAmountError(
-      'The refund amount cannot be greater than the payment amount minus the refunds that did not fail',
-    );
+    throw new ConnectorError({
+      code: ErrorCode.RefundAmountExceeded,
+      httpErrorStatus: 400,
+      message: 'The refund amount cannot be greater than the payment amount minus the refunds that did not fail',
+    });
   }
-  throw new Errorx({
-    code: 'InvalidRefundAmount',
+  throw new ConnectorError({
+    code: ErrorCode.RefundsPending,
     httpErrorStatus: 400,
     message:
       'The refund amount cannot be greater than the payment amount minus the refunds that did not fail. ' +
-      'Open refunds keep their amount until easyCredit completes their booking, see docs/RefundPayment.md#process',
+      'Open refunds keep their amount until easyCredit completes their booking',
     fields: {
+      openRefundCentAmount: openCents,
+      currencyCode: payment.amountPlanned.currencyCode,
       openRefunds: open.map(({ id, state, amount }) => ({ transactionId: id, state, centAmount: amount.centAmount })),
     },
   });
@@ -360,8 +357,8 @@ export const validateRefundAmountLeft = (payment: Payment, refundCents: number):
 
 export const validateECTransactionId = (transactionId: string) => {
   if (!/^[A-Z0-9]{6}$/.test(transactionId)) {
-    throw new Errorx({
-      code: 'InvalidResourceId',
+    throw new ConnectorError({
+      code: ErrorCode.InvalidResourceId,
       message: 'Invalid transaction ID format.',
       httpErrorStatus: 400,
     });

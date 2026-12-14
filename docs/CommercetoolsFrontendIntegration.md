@@ -1155,8 +1155,8 @@ async function authorize(
 
   if (
     (response.status >= 500 && !PERMANENT_5XX_CODES.includes(code ?? '')) ||
-    // A commercetools 409 (code 409): a concurrent change. An easyCredit 409 has an easyCredit code instead.
-    (response.status === 409 && String(code) === '409') ||
+    // A commercetools 409 (code ConcurrentModification): a concurrent change. An easyCredit 409 has another code.
+    (response.status === 409 && code === 'ConcurrentModification') ||
     (isExpress && EXPRESS_RETRY_4XX_STATUSES.includes(response.status))
   ) {
     return { status: 'pending' };
@@ -1284,7 +1284,7 @@ The authorize request always needs a JSON body. Send at least `{}`. Without a bo
 **Results of the sample.** The sample sends `{ "waitForAuthorization": true }`. For the state after each error code and the shop action, see [Error responses](./AuthorizePayment.md#error-responses). The sample code groups the answers like this:
 
 - `204`: the BFF returns `authorized`. The browser creates the order.
-- No answer within 6 seconds (the BFF timeout), a `5xx` except `502 PaymentTypeUnknown`, a commercetools `409`, or, for an express payment, `408`, `409` or `429`: the BFF returns `pending`. The browser calls the action again, at most 6 times in total.
+- No answer within 6 seconds (the BFF timeout), a `5xx` except `502 PaymentTypeUnknown`, a `409 ConcurrentModification` from commercetools, or, for an express payment, `408`, `409` or `429`: the BFF returns `pending`. The browser calls the action again, at most 6 times in total.
 - Any other error, but the commercetools transaction is open after the call: `Pending`, `Success`, or `Initial` with `easyCreditAuthorizationSent` `true`. The BFF returns `pending`. easyCredit can still authorize the payment, so the shopper must not select a different payment method. easyCredit can also have refused the first authorization request for good. Then the calls end as "all calls are still pending", and the order recovery job cancels the payment.
 - `400 ExpressAddressMissing`: the browser loads the page again. The checkout load calls Express Return, and then the shopper places the order again.
 - `400 TransactionNotAuthorized`: the browser shows an error and offers no new easyCredit payment. Send an alert for a manual check in the easyCredit merchant portal.

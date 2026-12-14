@@ -12,6 +12,7 @@ import {
   ErrorAuthErrorResponse,
   Errorx,
   JWTAuthenticationHook,
+  MultiErrorx,
   Oauth2AuthenticationHook,
   Payment,
   SessionHeaderAuthenticationHook,
@@ -20,6 +21,7 @@ import { IncomingHttpHeaders } from 'node:http';
 import { captureAndRecordError } from '../../src/services/captureError.service';
 import { errorHandler } from '../../src/libs/fastify/error-handler';
 import { GetPaymentMethodParamsSchema } from '../../src/dtos/payments/getPaymentMethod.dto';
+import { addErrorCodeCheck } from '../helpers/error-code.hook';
 import { afterAll, afterEach, beforeAll, describe, expect, it, jest } from '@jest/globals';
 
 // Mocks for imported service functions
@@ -46,6 +48,7 @@ const authorizedScopes: string[][] = [];
 
 describe('paymentsRoute', () => {
   const app = fastify({ logger: false });
+  const violations = addErrorCodeCheck(app);
   const token = 'token';
   const sessionId = 'session-id';
   const routeOptions: RouteOptions[] = [];
@@ -87,6 +90,27 @@ describe('paymentsRoute', () => {
   });
 
   describe('GET /payments/payment-method/:cartId', () => {
+    it('reports an error code that is not in ErrorCode, also inside a MultiErrorx', async () => {
+      (handlePaymentMethod as jest.Mock).mockRejectedValue(
+        new MultiErrorx([
+          new Errorx({ code: 'PaymentTypeNotAvailable', message: 'a', httpErrorStatus: 400 }),
+          new Errorx({ code: 'InvalidAmount', message: 'b', httpErrorStatus: 400 }),
+          new Errorx({ code: 'CartNotFound', message: 'c', httpErrorStatus: 400 }),
+          new Errorx({ code: 'NotAListedCode', message: 'd', httpErrorStatus: 400 }),
+        ]) as never,
+      );
+
+      const response = await app.inject({
+        method: 'GET',
+        url: '/payments/payment-method/12345',
+        headers: { 'x-session-id': sessionId, 'content-type': 'application/json' },
+      });
+
+      expect(response.statusCode).toBe(400);
+      expect(violations).toEqual([expect.stringContaining('NotAListedCode')]);
+      violations.length = 0;
+    });
+
     it('should declare the cartId path param in the schema', () => {
       expect(GetPaymentMethodParamsSchema.properties).toEqual({ cartId: expect.objectContaining({ type: 'string' }) });
     });
@@ -481,7 +505,7 @@ describe('paymentsRoute', () => {
 
     it('should pass the easyCredit capture error on instead of a 204', async () => {
       (captureAndRecordError as jest.Mock).mockRejectedValue(
-        new Errorx({ code: 'Booking not allowed', message: 'Booking not allowed', httpErrorStatus: 409 }) as never,
+        new Errorx({ code: 'CaptureFailed', message: 'Booking not allowed', httpErrorStatus: 409 }) as never,
       );
 
       const response = await app.inject({
@@ -495,7 +519,7 @@ describe('paymentsRoute', () => {
       expect(response.json()).toEqual({
         message: 'Booking not allowed',
         statusCode: 409,
-        errors: [{ code: 'Booking not allowed', message: 'Booking not allowed' }],
+        errors: [{ code: 'CaptureFailed', message: 'Booking not allowed' }],
       });
     });
 
@@ -522,10 +546,9 @@ describe('paymentsRoute', () => {
       ]);
     });
 
-    it('should keep the numeric code of a commercetools 404', async () => {
-      // The commercetools SDK reports the status as code, so no response schema may coerce it to a string.
+    it('should keep the code of a commercetools 404', async () => {
       (captureAndRecordError as jest.Mock).mockRejectedValue(
-        new Errorx({ code: 404 as unknown as string, message: 'Payment not found', httpErrorStatus: 404 }) as never,
+        new Errorx({ code: 'PaymentNotFound', message: 'Payment not found', httpErrorStatus: 404 }) as never,
       );
 
       const response = await app.inject({
@@ -539,7 +562,7 @@ describe('paymentsRoute', () => {
       expect(response.json()).toEqual({
         message: 'Payment not found',
         statusCode: 404,
-        errors: [{ code: 404, message: 'Payment not found' }],
+        errors: [{ code: 'PaymentNotFound', message: 'Payment not found' }],
       });
     });
   });
@@ -608,10 +631,10 @@ describe('paymentsRoute', () => {
       const openRefunds = [{ transactionId: 'refund-open', state: 'Pending', centAmount: 500 }];
       (handleRefundPayment as jest.Mock).mockRejectedValue(
         new Errorx({
-          code: 'InvalidRefundAmount',
+          code: 'RefundsPending',
           message: 'Too much',
           httpErrorStatus: 400,
-          fields: { openRefunds },
+          fields: { openRefundCentAmount: 500, currencyCode: 'EUR', openRefunds },
         }) as never,
       );
 
@@ -624,7 +647,11 @@ describe('paymentsRoute', () => {
 
       expect(response.statusCode).toBe(400);
       expect(response.json().errors).toEqual([
-        { code: 'InvalidRefundAmount', message: 'Too much', fields: { openRefunds } },
+        {
+          code: 'RefundsPending',
+          message: 'Too much',
+          fields: { openRefundCentAmount: 500, currencyCode: 'EUR', openRefunds },
+        },
       ]);
     });
 

@@ -82,6 +82,16 @@ export default [
     },
   },
   {
+    files: ['src/**/*.ts'],
+    ignores: ['src/libs/fastify/connector-error.ts'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        { selector: "NewExpression[callee.name='Errorx']", message: 'Throw ConnectorError with an ErrorCode.' },
+      ],
+    },
+  },
+  {
     ignores: ['node_modules/*', 'build/*', '.nvmrc', 'dist/*'],
   },
 ];

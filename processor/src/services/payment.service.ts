@@ -98,10 +98,12 @@ import {
   EASYCREDIT_PAYMENT_TYPE_LABELS,
   EASYCREDIT_REQUEST_TIMEOUT_MS,
   EASYCREDIT_TOTAL_VALUE_FIELD,
+  ErrorCode,
   EXPRESS_PLACEHOLDER_COUNTRY,
   getPaymentCustomTypeKey,
   getTransactionCustomTypeKey,
 } from '../utils/constant.utils';
+import { ConnectorError } from '../libs/fastify/connector-error';
 import { getPaymentTypesAvailability } from './webshop.service';
 import { settleOpenRefunds } from './easycreditNotification.service';
 import { captureBookingFailedError } from '../utils/captureError.utils';
@@ -174,8 +176,8 @@ const collectCartDataErrors = (
   } else if (cart.shippingMode === 'Multiple') {
     // easyCredit returns one address, and commercetools cannot freeze a Multiple cart without item shipping details.
     errors.push(
-      new Errorx({
-        code: 'ExpressShippingModeNotSupported',
+      new ConnectorError({
+        code: ErrorCode.ExpressShippingModeNotSupported,
         httpErrorStatus: 400,
         message: 'Der Express-Checkout unterstützt keine Lieferung an mehrere Adressen.',
         fields: ecConfig,
@@ -300,8 +302,8 @@ const checkRedirectLinks = (
 
 const assertSessionCart = (cartId: string | undefined): string => {
   if (!cartId) {
-    throw new Errorx({
-      code: 'InvalidSession',
+    throw new ConnectorError({
+      code: ErrorCode.InvalidSession,
       message: 'The session has no cart.',
       httpErrorStatus: 400,
     });
@@ -315,8 +317,8 @@ const assertExpressConfigured = async (): Promise<void> => {
   const typeKey = getPaymentCustomTypeKey();
 
   if (!(await isPaymentCustomTypeReady(typeKey))) {
-    throw new Errorx({
-      code: 'ExpressNotConfigured',
+    throw new ConnectorError({
+      code: ErrorCode.ExpressNotConfigured,
       message: 'Der Express-Checkout ist nicht eingerichtet.',
       privateMessage: `The payment custom type "${typeKey}" is missing or incomplete, redeploy the connector to create it`,
       httpErrorStatus: 503,
@@ -527,8 +529,8 @@ const releaseAbandonedExpressAttemptsQuietly = async (cart: Cart): Promise<Cart>
 };
 
 const expressAddressMissingError = () =>
-  new Errorx({
-    code: 'ExpressAddressMissing',
+  new ConnectorError({
+    code: ErrorCode.ExpressAddressMissing,
     message: 'Die Adresse aus dem easyCredit Express-Checkout fehlt im Warenkorb.',
     httpErrorStatus: 400,
   });
@@ -583,8 +585,8 @@ const pickExpressInitShippingMethod = async (cart: Cart): Promise<string | undef
 };
 
 const shippingMethodMissingError = () =>
-  new Errorx({
-    code: 'ShippingMethodMissing',
+  new ConnectorError({
+    code: ErrorCode.ShippingMethodMissing,
     message: 'Der Warenkorb hat keine Versandart, und sie kann nicht mehr gesetzt werden.',
     httpErrorStatus: 400,
   });
@@ -775,8 +777,8 @@ const createPaymentForCart = async (
 
     if (transactionState === CTTransactionState.Failure) {
       throw new MultiErrorx([
-        new Errorx({
-          code: 'TransactionNotSuccess',
+        new ConnectorError({
+          code: ErrorCode.TransactionNotSuccess,
           message: ecPayment.transactionInformation.decision.decisionOutcomeText,
           httpErrorStatus: 400,
         }),
@@ -797,8 +799,8 @@ const createPaymentForCart = async (
 };
 
 const paymentTypeUnknownError = () =>
-  new Errorx({
-    code: 'PaymentTypeUnknown',
+  new ConnectorError({
+    code: ErrorCode.PaymentTypeUnknown,
     message:
       'easyCredit hat keine gültige Zahlungsart zur Transaktion geliefert. Die Zahlung kann nicht fortgesetzt werden.',
     httpErrorStatus: 502,
@@ -865,16 +867,16 @@ const recordInterest = async (
 };
 
 // Cart errors the shopper cannot outlast: the final type will not become valid for this cart.
-const TRANSACTION_FAILING_CODES = [
-  'InvalidAmount',
-  'BillPaymentExcludedItems',
-  'InstallmentPaymentExcludedItems',
-  'CorporateCustomerNotAllowed',
-  'AddressesUnmatched',
-  'InvalidBillingAddress',
-  'InvalidShippingAddress',
-  'InvalidAddress',
-  'InvalidCurrency',
+const TRANSACTION_FAILING_CODES: string[] = [
+  ErrorCode.InvalidAmount,
+  ErrorCode.BillPaymentExcludedItems,
+  ErrorCode.InstallmentPaymentExcludedItems,
+  ErrorCode.CorporateCustomerNotAllowed,
+  ErrorCode.AddressesUnmatched,
+  ErrorCode.InvalidBillingAddress,
+  ErrorCode.InvalidShippingAddress,
+  ErrorCode.InvalidAddress,
+  ErrorCode.InvalidCurrency,
 ];
 
 // Everything else (stale webshop data, 5xx, unknown errors) may heal on a retry and must not fail the transaction.
@@ -1075,23 +1077,23 @@ export const handleGetPayment = async (paymentId: string): Promise<GetPaymentRes
 const AUTHORIZATION_DECLINED_STATUSES = [ECTransactionStatus.DECLINED, ECTransactionStatus.EXPIRED];
 
 const notPreauthorizedError = () =>
-  new Errorx({
-    code: 'TransactionNotPreauthorized',
+  new ConnectorError({
+    code: ErrorCode.TransactionNotPreauthorized,
     message: 'You are not allow to authorize Easy Credit transaction without preauthorizing it first.',
     httpErrorStatus: 400,
   });
 
 const paymentInProgressError = () =>
-  new Errorx({
-    code: 'PaymentInProgress',
+  new ConnectorError({
+    code: ErrorCode.PaymentInProgress,
     message:
       'Es ist bereits eine easyCredit Zahlung offen. Bitte brechen Sie diese ab oder warten Sie einen Moment und versuchen Sie es erneut.',
     httpErrorStatus: 400,
   });
 
 const notAuthorizedError = () =>
-  new Errorx({
-    code: 'TransactionNotAuthorized',
+  new ConnectorError({
+    code: ErrorCode.TransactionNotAuthorized,
     message: 'You are not allow to authorize a payment without EasyCredit Authorized transaction.',
     httpErrorStatus: 400,
   });
@@ -1172,11 +1174,12 @@ const isGoneAtEasyCredit = (error: unknown): boolean => {
 // easyCredit answers the lookup of a transaction 30 minutes after the last activity (shopper or PATCH) with this error,
 // not with the status EXPIRED. An expired transaction can't be authorized anymore, so it is safe to cancel.
 const isExpiredECTransactionError = (error: unknown): boolean => {
+  const fields =
+    error instanceof Errorx ? (error.fields as { title?: unknown; violations?: unknown } | undefined) : undefined;
   const expired =
-    error instanceof Errorx &&
-    error.code === 'CONSTRAINT_VIOLATION' &&
-    Array.isArray(error.fields) &&
-    error.fields.some((violation: { field?: string }) => violation.field === 'decision');
+    fields?.title === 'CONSTRAINT_VIOLATION' &&
+    Array.isArray(fields.violations) &&
+    fields.violations.some((violation: { field?: string }) => violation.field === 'decision');
 
   if (expired) {
     // Only seen in the sandbox so far; log so production confirms easyCredit uses it for expiry only.
@@ -1298,8 +1301,8 @@ const failWithAmountMismatch = async (
   expectedFrom?: CTTransactionState,
 ): Promise<never> => {
   await failTransaction(paymentId, expectedFrom);
-  throw new Errorx({
-    code: 'AmountMismatch',
+  throw new ConnectorError({
+    code: ErrorCode.AmountMismatch,
     message: 'Der Warenkorb wurde nach der Zahlungsfreigabe geaendert. Die Zahlung wurde abgebrochen.',
     httpErrorStatus: 400,
     privateMessage: `AmountMismatch: ${detail}`,
@@ -1346,7 +1349,7 @@ const assertAmountMatches = async (
 // A deleted cart leaves transaction against easyCredit, which the pre-request check tied to the frozen cart.
 const assertAuthorizedAmountMatches = async (paymentId: string, ecPayment: ECGetPaymentResponse): Promise<void> => {
   const cart = await getCartByPaymentId(paymentId).catch((error: unknown) => {
-    if ((error as Partial<Errorx>)?.code === 'CartNotFound') {
+    if ((error as Partial<Errorx>)?.code === ErrorCode.CartNotFound) {
       return undefined;
     }
     throw error;
@@ -1555,8 +1558,8 @@ const isTransientPollError = (error: unknown): boolean => {
 };
 
 const authorizationTimeoutError = () =>
-  new Errorx({
-    code: 'AuthorizationTimeout',
+  new ConnectorError({
+    code: ErrorCode.AuthorizationTimeout,
     message: 'Die Autorisierung bei easyCredit ist noch nicht abgeschlossen. Bitte spaeter erneut versuchen.',
     httpErrorStatus: 504,
   });
@@ -1590,22 +1593,22 @@ const pollUntilAuthorized = async (paymentId: string, technicalTransactionId: st
 };
 
 const decisionNotPositiveError = () =>
-  new Errorx({
-    code: 'DecisionNotPositive',
+  new ConnectorError({
+    code: ErrorCode.DecisionNotPositive,
     message: 'easyCredit hat die Finanzierung nicht bestätigt. Bitte starten Sie die easyCredit Zahlung erneut.',
     httpErrorStatus: 400,
   });
 
 const transactionExpiredError = () =>
-  new Errorx({
-    code: 'TransactionExpired',
+  new ConnectorError({
+    code: ErrorCode.TransactionExpired,
     message: 'Die easyCredit Zahlung ist abgelaufen. Bitte starten Sie die easyCredit Zahlung erneut.',
     httpErrorStatus: 400,
   });
 
 const amountIncreaseNotPossibleError = (cause: unknown) =>
-  new Errorx({
-    code: 'AmountIncreaseNotPossible',
+  new ConnectorError({
+    code: ErrorCode.AmountIncreaseNotPossible,
     message:
       'Der Betrag ist gestiegen und kann bei easyCredit nicht erhöht werden. Bitte starten Sie die easyCredit Zahlung erneut.',
     httpErrorStatus: 400,
@@ -1613,46 +1616,46 @@ const amountIncreaseNotPossibleError = (cause: unknown) =>
   });
 
 const shippingMethodNotChangeableError = () =>
-  new Errorx({
-    code: 'ShippingMethodNotChangeable',
+  new ConnectorError({
+    code: ErrorCode.ShippingMethodNotChangeable,
     message:
       'Die Versandart kann für diesen Warenkorb nicht geändert werden. Bitte starten Sie die easyCredit Zahlung erneut.',
     httpErrorStatus: 400,
   });
 
 const expressAddressNotSentError = () =>
-  new Errorx({
-    code: 'InvalidShippingAddress',
+  new ConnectorError({
+    code: ErrorCode.InvalidShippingAddress,
     message: 'easyCredit hat keine Lieferadresse übermittelt. Bitte starten Sie die easyCredit Zahlung erneut.',
     httpErrorStatus: 400,
   });
 
 const expressAddressMismatchError = () =>
-  new Errorx({
-    code: 'ExpressAddressMismatch',
+  new ConnectorError({
+    code: ErrorCode.ExpressAddressMismatch,
     message:
       'Die Adresse weicht von der bei easyCredit angegebenen Adresse ab. Bitte starten Sie die easyCredit Zahlung erneut.',
     httpErrorStatus: 400,
   });
 
 const addressChangedError = () =>
-  new Errorx({
-    code: 'AddressChangedAfterApproval',
+  new ConnectorError({
+    code: ErrorCode.AddressChangedAfterApproval,
     message:
       'Ihre Adresse wurde nach der Zahlungsfreigabe geändert. Bitte starten Sie die Zahlung mit easyCredit erneut.',
     httpErrorStatus: 400,
   });
 
 const noShippingMethodError = () =>
-  new Errorx({
-    code: 'NoShippingMethod',
+  new ConnectorError({
+    code: ErrorCode.NoShippingMethod,
     message: 'Für die Lieferadresse ist keine Versandart verfügbar.',
     httpErrorStatus: 400,
   });
 
 const shippingModeNotSupportedError = () =>
-  new Errorx({
-    code: 'ShippingModeNotSupported',
+  new ConnectorError({
+    code: ErrorCode.ExpressShippingModeNotSupported,
     message: 'Express checkout supports carts with a single shipping address only.',
     httpErrorStatus: 400,
   });
@@ -1962,8 +1965,8 @@ const assertExpressAttemptInitial = (payment: Payment): void => {
 // Ownership comes from the session: the payment must be attached to the session cart.
 const getExpressPayment = async (cart: Cart, paymentId: string): Promise<Payment> => {
   if (!cart.paymentInfo?.payments.some(({ id }) => id === paymentId)) {
-    throw new Errorx({
-      code: 'InvalidSession',
+    throw new ConnectorError({
+      code: ErrorCode.InvalidSession,
       message: 'The payment does not belong to the cart of the session.',
       httpErrorStatus: 400,
     });
@@ -1975,8 +1978,8 @@ const getExpressPayment = async (cart: Cart, paymentId: string): Promise<Payment
   validateTransaction(payment);
 
   if (!isExpressPayment(payment)) {
-    throw new Errorx({
-      code: 'NotExpressPayment',
+    throw new ConnectorError({
+      code: ErrorCode.NotExpressPayment,
       message: 'The payment was not started as express checkout.',
       httpErrorStatus: 400,
     });
@@ -2349,19 +2352,17 @@ export const handleAuthorizePayment = async (paymentId: string): Promise<void> =
   }
 };
 
-// The cancel route sends the shopper to the shop's success page on this code, so keep it stable.
-export const TRANSACTION_IS_AUTHORIZED = 'TransactionIsAuthorized';
-
 const cancelRefusedError = () =>
-  new Errorx({
-    code: 'PaymentInProgress',
+  new ConnectorError({
+    code: ErrorCode.PaymentInProgress,
     message: 'The easyCredit authorization is in progress, so the payment can not be cancelled. Wait for the result.',
     httpErrorStatus: 400,
   });
 
+// The cancel route sends the shopper to the shop's success page on this code.
 const transactionIsAuthorizedError = () =>
-  new Errorx({
-    code: TRANSACTION_IS_AUTHORIZED,
+  new ConnectorError({
+    code: ErrorCode.TransactionIsAuthorized,
     message: 'You are not allow to cancel a payment with Easy Credit AUTHORIZED transaction.',
     httpErrorStatus: 400,
   });
@@ -2444,16 +2445,16 @@ export const handleCancelPayment = async (paymentId: string): Promise<string> =>
 };
 
 // Nothing was sent to easyCredit yet, so a network error or timeout of the status read is a plain gateway error, not a 500.
-const toCaptureLookupError = (error: unknown): unknown => {
+const toCaptureLookupError = (error: unknown, code: ErrorCode): unknown => {
   if (error instanceof Errorx) {
     return error;
   }
   // DOMException is not always an Error instance across realms, so match on the name only.
   const name = (error as { name?: string } | null)?.name;
   const timedOut = name === 'AbortError' || name === 'TimeoutError';
-  return new Errorx({
-    code: 'CaptureFailed',
-    message: 'Capture failed',
+  return new ConnectorError({
+    code,
+    message: 'Transaction lookup failed',
     httpErrorStatus: timedOut ? 504 : 502,
     cause: error,
   });
@@ -2634,7 +2635,7 @@ const readTransactionForCapture = async (
   return await initEasyCreditClient()
     .getMerchantTransaction(ecTransactionId)
     .catch((error: unknown) => {
-      throw toCaptureLookupError(error);
+      throw toCaptureLookupError(error, ErrorCode.MerchantTransactionLookupFailed);
     });
 };
 
@@ -2682,12 +2683,12 @@ export const handleCapturePayment = async (paymentId: string, trackingNumber?: s
   const easyCreditTransaction = await initEasyCreditClient()
     .getPayment(ecTechnicalTransactionId, AbortSignal.timeout(EASYCREDIT_REQUEST_TIMEOUT_MS))
     .catch((error: unknown) => {
-      throw toCaptureLookupError(error);
+      throw toCaptureLookupError(error, ErrorCode.TransactionLookupFailed);
     });
 
   if (easyCreditTransaction.status !== ECTransactionStatus.AUTHORIZED) {
-    throw new Errorx({
-      code: 'TransactionIsNotAuthorized',
+    throw new ConnectorError({
+      code: ErrorCode.TransactionIsNotAuthorized,
       message: 'You are not allow to capture a payment without Easy Credit AUTHORIZED transaction.',
       httpErrorStatus: 400,
     });

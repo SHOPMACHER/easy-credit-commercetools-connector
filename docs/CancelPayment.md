@@ -91,20 +91,24 @@ The browser form returns only one error as JSON: `400 InvalidRedirectUrl`.
 
 ## Error responses
 
+For all codes on one page, see [Error codes](./ErrorCodes.md).
+
 These rows apply to the server form. The browser form turns every error except `InvalidRedirectUrl` into a redirect, see [Response to the browser form](#response-to-the-browser-form). The webhook needs no authentication, so it does not return `401` or `403`.
 
 | Status | Code | Cause | After the call | Shop action |
 | --- | --- | --- | --- | --- |
 | `400` | `InvalidRedirectUrl` | The request has a `redirectUrl` without a valid `sig`. | No change. | Do not retry. Use only the link that the connector built. |
 | `400` | `InvalidPaymentMethod` | The payment is not an easyCredit payment. | No change. | Do not retry. Check the payment ID. |
-| `400` | `InvalidPaymentTransaction` | The payment has no `Authorization` transaction in the state `Initial` or `Pending` with an `interactionId`. | No change. | Do not retry. Check the payment ID. |
+| `400` | `AuthorizationNotOpen` | The payment has no `Authorization` transaction in the state `Initial` or `Pending` with an `interactionId`. | No change. | Do not retry. Check the payment ID. |
 | `400` | `TransactionIsAuthorized` | The `Authorization` transaction is `Success`, or easyCredit reports `AUTHORIZED`. | No change. | Do not cancel. If the transaction is `Success`, create the order from this payment. Otherwise see `PaymentInProgress` in [Create Payment](./CreatePayment.md#error-response-400). |
 | `400` | `PaymentInProgress` | The `Authorization` transaction is `Pending`, and easyCredit does not report `DECLINED` or `EXPIRED`. Or a concurrent authorization set `Pending`. See [Pending transaction](#pending-transaction). | No change. | Wait for the result, see [Timeout handling](./AuthorizePayment.md#timeout-handling). If the payment stays `Pending`, see [Settle a stuck Pending payment](#settle-a-stuck-pending-payment). |
-| `404` | `404` | The payment does not exist. | No change. | Do not retry. Check the payment ID. |
-| `409` | `409` | Concurrent writes changed the payment two times during the call. | No change. | Call again. |
-| easyCredit status | easyCredit `title`, or `Unknown Error` | The status lookup at easyCredit failed, see [Workflow](#workflow), step 5. | No change. | Call again later. |
+| `404` | `PaymentNotFound` | The payment does not exist. | No change. | Do not retry. Check the payment ID. |
+| `404` | `PaymentNotFound` | The connector set the transaction to `Failure`. Then the connector could not read a different payment on the cart, because that payment does not exist. | `Failure`. The cart is not released. | Do not retry. Check the payments of the cart in commercetools. |
+| `404` | `CartNotFound` | The connector set the transaction to `Failure`. Then the connector could not release the cart, because the cart does not exist. | `Failure`. | No action. The payment is cancelled. |
+| `409` | `ConcurrentModification` | Concurrent writes changed the payment two times during the call. | No change. | Call again. |
+| easyCredit status | `TransactionLookupFailed` | The status lookup at easyCredit failed, see [Workflow](#workflow), step 5. | No change. | Call again later. |
 | `500` | `General` | The connector could not reach easyCredit, or got another error that it does not expect. See [Rules for the shop](./ErrorResponses.md#rules-for-the-shop). | No change. | Call again later. |
-| commercetools status | commercetools status | The connector set the transaction to `Failure`, but the cart update failed. | `Failure`. The cart is not released. | Call again. The repeated call releases the cart, see [Already failed attempt](#already-failed-attempt). |
+| commercetools status | `ConcurrentModification` or `CommercetoolsError`, see [commercetools errors](./ErrorResponses.md#commercetools-errors) | The connector set the transaction to `Failure`, but the cart update failed. | `Failure`. The cart is not released. | Call again. The repeated call releases the cart, see [Already failed attempt](#already-failed-attempt). |
 
 <br />
 

@@ -112,6 +112,8 @@ Example (shortened, the payment has more fields):
 
 ## Error responses
 
+For all codes on one page, see [Error codes](./ErrorCodes.md).
+
 The API does not return easyCredit errors of the refund request as error responses, see [Response](#response).
 
 | Status | Code | Cause | After the call | Shop action |
@@ -119,13 +121,14 @@ The API does not return easyCredit errors of the refund request as error respons
 | `400` | `InvalidJsonInput` | The body is not a JSON object, or `amount` is not a number, for example `"abc"`. | No change. | Do not retry. Fix the request. |
 | `400` | `RequiredField` | The body has no `amount`. | No change. | Do not retry. Fix the request. |
 | `400` | `InvalidRefundAmount` | The amount is not greater than 0, or it has more than two decimal places. | No change. | Do not retry. Fix the amount. |
-| `400` | `InvalidRefundAmount` | The amount is more than the payment `amountPlanned` minus the refunds that did not fail. If the amount fits without the open refunds, `fields.openRefunds` lists them. | No change. | Send a lower amount. For open refunds, see [Open refunds](#open-refunds). |
+| `400` | `RefundAmountExceeded` | The amount is more than the payment `amountPlanned` minus the refunds that did not fail. The amount is also too high without the open refunds. | No change. | Send a lower amount. |
+| `400` | `RefundsPending` | The amount is more than the payment `amountPlanned` minus the refunds that did not fail. The amount fits without the open refunds. | No change. | Send a lower amount. If an open refund fails, you can send the amount again. See [Open refunds](#open-refunds). |
 | `400` | `InvalidPaymentMethod` | The payment is not an easyCredit payment (`paymentMethodInfo.paymentInterface` is not `easycredit`). | No change. | Do not retry. Fix the request. |
-| `400` | `InvalidPaymentTransaction` | The payment has no `Authorization` transaction in state `Success` with an `interactionId`. This is true while the authorization is still `Pending`, for example before the authorize callback arrives. | No change. | Wait for the `Success` state. Then call again. |
-| `400` | `InvalidPaymentTransaction` | The connector added the `Refund` transaction, but could not find it in the answer of commercetools. This is not expected. | A `Refund` transaction in state `Initial` can exist. The connector sent nothing to easyCredit. | Read the `Refund` transactions of the payment before you send the refund again. |
-| `404` | `404`, with `ResourceNotFound` in `fields` | No payment exists for `paymentId`. | No change. | Do not retry. Fix the request. |
-| `409` | `409`, with `ConcurrentModification` in `fields` | Another request changed the payment while the connector added the `Refund` transaction. The connector sent nothing to easyCredit. | No change. | Send the refund again. |
-| commercetools status | commercetools error | easyCredit rejected the refund, and the connector could not save the `Failure` state. Nothing was booked. | `Initial`. | Send the refund again. |
+| `400` | `PaymentNotAuthorized` | The payment has no `Authorization` transaction in state `Success` with an `interactionId`. This is true while the authorization is still `Pending`, for example before the authorize callback arrives. | No change. | Wait for the `Success` state. Then call again. |
+| `400` | `RefundTransactionMissing` | The connector added the `Refund` transaction, but could not find it in the answer of commercetools. This is not expected. | A `Refund` transaction in state `Initial` can exist. The connector sent nothing to easyCredit. | Read the `Refund` transactions of the payment before you send the refund again. |
+| `404` | `PaymentNotFound` | No payment exists for `paymentId`. | No change. | Do not retry. Fix the request. |
+| `409` | `ConcurrentModification` | Another request changed the payment while the connector added the `Refund` transaction. The connector sent nothing to easyCredit. | No change. | Send the refund again. |
+| commercetools status | `ConcurrentModification` or `CommercetoolsError`, see [commercetools errors](./ErrorResponses.md#commercetools-errors) | easyCredit rejected the refund, and the connector could not save the `Failure` state. Nothing was booked. | `Initial`. | Send the refund again. |
 | `500` | `General` | The connector got an error that it does not expect, for example a request without a body and with the header `Content-Type: application/json`. | Unknown. | Read the `Refund` transactions of the payment before you send the refund again. |
 | `401`, `403` | `invalid_token`, `insufficient_scope` | See [Authentication errors](./ErrorResponses.md#authentication-errors). | No change. | See [Authentication errors](./ErrorResponses.md#authentication-errors). |
 
@@ -137,7 +140,7 @@ An amount that is too high:
     "statusCode": 400,
     "errors": [
         {
-            "code": "InvalidRefundAmount",
+            "code": "RefundAmountExceeded",
             "message": "The refund amount cannot be greater than the payment amount minus the refunds that did not fail"
         }
     ]
@@ -148,13 +151,15 @@ If the amount fits without the open refunds:
 
 ```json
 {
-    "message": "The refund amount cannot be greater than the payment amount minus the refunds that did not fail. Open refunds keep their amount until easyCredit completes their booking, see docs/RefundPayment.md#process",
+    "message": "The refund amount cannot be greater than the payment amount minus the refunds that did not fail. Open refunds keep their amount until easyCredit completes their booking",
     "statusCode": 400,
     "errors": [
         {
-            "code": "InvalidRefundAmount",
-            "message": "The refund amount cannot be greater than the payment amount minus the refunds that did not fail. Open refunds keep their amount until easyCredit completes their booking, see docs/RefundPayment.md#process",
+            "code": "RefundsPending",
+            "message": "The refund amount cannot be greater than the payment amount minus the refunds that did not fail. Open refunds keep their amount until easyCredit completes their booking",
             "fields": {
+                "openRefundCentAmount": 5000,
+                "currencyCode": "EUR",
                 "openRefunds": [
                     { "transactionId": "<Refund transaction ID>", "state": "Initial", "centAmount": 5000 }
                 ]
@@ -181,7 +186,7 @@ If the amount fits without the open refunds:
 2. **Read the payment**: the commercetools payment must exist.
    - `paymentMethodInfo.paymentInterface` must be `easycredit` (otherwise `400 InvalidPaymentMethod`).
    - The payment must have an `Authorization` transaction in state `Success` with an `interactionId`.
-   - The `interactionId` is the easyCredit transaction ID (otherwise `400 InvalidPaymentTransaction`).
+   - The `interactionId` is the easyCredit transaction ID (otherwise `400 PaymentNotAuthorized`).
 3. **Settle open refunds**: the connector settles open refunds from the easyCredit bookings, see [Open refunds](#open-refunds).
 4. **Check the remaining amount**: the amount must be at most the payment `amountPlanned` minus some refunds.
    - These are the amounts of its `Refund` transactions in state `Initial`, `Pending` or `Success`.
@@ -206,6 +211,8 @@ You can refund a payment before it is captured. easyCredit accepts the refund of
 ### Open refunds
 
 If the payment has `Initial` or `Pending` refunds, each refund request first reads the easyCredit bookings, in case a notification did not arrive. A refund with a `DONE` or `FAILED` booking gets `Success` or `Failure`. The connector checks the remaining amount after this step. If the connector cannot read easyCredit or easyCredit sends no `bookings`, the request continues and the refunds stay open. A capture request settles them the same way.
+
+If the amount fits only without the open refunds, the refund request returns `400 RefundsPending`. `fields.openRefundCentAmount` is the sum of the open refunds in cents, and `fields.currencyCode` is the currency of this sum. `fields.openRefunds` lists the open refunds.
 
 There are two exceptions. A payment that is already captured (`Charge` in state `Success`) returns `204` before the read. For a payment with another `Charge`, a failed read fails the capture. See [Capture Payment](./CapturePayment.md#workflow).
 

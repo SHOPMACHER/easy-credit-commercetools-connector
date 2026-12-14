@@ -1,6 +1,6 @@
 import { ErrorResponse } from '../libs/fastify/dtos/error.dto';
 import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { handleAuthorizePayment, handleCancelPayment, TRANSACTION_IS_AUTHORIZED } from '../services/payment.service';
+import { handleAuthorizePayment, handleCancelPayment } from '../services/payment.service';
 import {
   AuthorizePaymentResponseSchema,
   AuthorizePaymentResponseSchemaDTO,
@@ -8,6 +8,8 @@ import {
   CancelPaymentResponseSchemaDTO,
 } from '../dtos/payments/updatePaymentWebhook.dto';
 import { Errorx } from '@commercetools/connect-payments-sdk';
+import { ConnectorError } from '../libs/fastify/connector-error';
+import { ErrorCode } from '../utils/constant.utils';
 import { isValidRedirectSignature } from '../utils/redirect.utils';
 import { log } from '../libs/logger';
 
@@ -54,8 +56,8 @@ export const webhookRoute = async (fastify: FastifyInstance) => {
 
       // This route is public and browser-reachable, so only follow redirect URLs the connector signed itself.
       if (redirectUrl && !isValidRedirectSignature(paymentId, redirectUrl, successUrl, sig)) {
-        throw new Errorx({
-          code: 'InvalidRedirectUrl',
+        throw new ConnectorError({
+          code: ErrorCode.InvalidRedirectUrl,
           message: 'Invalid redirect URL signature.',
           httpErrorStatus: 400,
         });
@@ -71,7 +73,7 @@ export const webhookRoute = async (fastify: FastifyInstance) => {
       const target = await handleCancelPayment(paymentId).then(
         () => redirectUrl,
         (error: unknown) => {
-          if (error instanceof Errorx && error.code === TRANSACTION_IS_AUTHORIZED && successUrl) {
+          if (error instanceof Errorx && error.code === ErrorCode.TransactionIsAuthorized && successUrl) {
             log.info('Cancel link used for an authorized payment, redirecting to the success page', { paymentId });
             return successUrl;
           }

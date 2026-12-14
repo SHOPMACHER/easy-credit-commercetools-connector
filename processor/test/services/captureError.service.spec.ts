@@ -4,6 +4,9 @@ import { captureAndRecordError } from '../../src/services/captureError.service';
 import { handleCapturePayment } from '../../src/services/payment.service';
 import { getPaymentById, updatePayment } from '../../src/commercetools/payment.commercetools';
 import { log } from '../../src/libs/logger';
+import { ConnectorError } from '../../src/libs/fastify/connector-error';
+import { ErrorCode } from '../../src/utils/constant.utils';
+import { describeCaptureError } from '../../src/utils/captureError.utils';
 
 jest.mock('../../src/services/payment.service');
 jest.mock('../../src/commercetools/payment.commercetools');
@@ -234,5 +237,29 @@ describe('captureAndRecordError', () => {
 
       expect(log.warn).toHaveBeenCalled();
     });
+  });
+});
+
+describe('describeCaptureError', () => {
+  it('describes an easyCredit capture error with code, status, title and reason', () => {
+    const error = new ConnectorError({
+      code: ErrorCode.CaptureFailed,
+      httpErrorStatus: 400,
+      message: 'CONSTRAINT_VIOLATION',
+      fields: { title: 'CONSTRAINT_VIOLATION', violations: [{ message: 'Booking not allowed' }] },
+    });
+
+    expect(describeCaptureError(error)).toBe('CaptureFailed (400): CONSTRAINT_VIOLATION Reason: Booking not allowed');
+  });
+
+  it('still reads the reason of a failed booking', () => {
+    const error = new ConnectorError({
+      code: ErrorCode.CaptureBookingFailed,
+      httpErrorStatus: 400,
+      message: 'Booking failed',
+      fields: { reason: 'Declined' },
+    });
+
+    expect(describeCaptureError(error)).toBe('CaptureBookingFailed (400): Booking failed Reason: Declined');
   });
 });

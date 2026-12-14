@@ -94,3 +94,86 @@ export const ORDER_SHIPPED_EXTENSION_TIMEOUT_MS = 10000;
 export const ORDER_SHIPPED_CAPTURE_BUDGET_MS = 7000;
 
 export const EASYCREDIT_CAPTURE_ERROR_FIELD = 'easyCreditCaptureError';
+
+// Every error response carries one of these codes. Each key equals its value.
+export const ErrorCode = {
+  // Cart and checkout
+  AddressesUnmatched: 'AddressesUnmatched',
+  InvalidBillingAddress: 'InvalidBillingAddress',
+  InvalidShippingAddress: 'InvalidShippingAddress',
+  InvalidAddress: 'InvalidAddress',
+  InvalidCurrency: 'InvalidCurrency',
+  PaymentTypeNotAvailable: 'PaymentTypeNotAvailable',
+  InstallmentPaymentExcludedItems: 'InstallmentPaymentExcludedItems',
+  BillPaymentExcludedItems: 'BillPaymentExcludedItems',
+  InstallmentPaymentCheckFailed: 'InstallmentPaymentCheckFailed',
+  BillPaymentCheckFailed: 'BillPaymentCheckFailed',
+  InvalidAmount: 'InvalidAmount',
+  CorporateCustomerNotAllowed: 'CorporateCustomerNotAllowed',
+  InvalidPaymentMethod: 'InvalidPaymentMethod',
+  InvalidResourceId: 'InvalidResourceId',
+  InvalidSession: 'InvalidSession',
+  InvalidRedirectUrl: 'InvalidRedirectUrl',
+  // Payment state
+  PaymentTransactionMissing: 'PaymentTransactionMissing',
+  AuthorizationNotOpen: 'AuthorizationNotOpen',
+  PaymentNotAuthorized: 'PaymentNotAuthorized',
+  RefundTransactionMissing: 'RefundTransactionMissing',
+  TransactionNotSuccess: 'TransactionNotSuccess',
+  PaymentTypeUnknown: 'PaymentTypeUnknown',
+  TransactionNotPreauthorized: 'TransactionNotPreauthorized',
+  PaymentInProgress: 'PaymentInProgress',
+  TransactionNotAuthorized: 'TransactionNotAuthorized',
+  TransactionIsNotAuthorized: 'TransactionIsNotAuthorized',
+  TransactionIsAuthorized: 'TransactionIsAuthorized',
+  AmountMismatch: 'AmountMismatch',
+  AuthorizationTimeout: 'AuthorizationTimeout',
+  DecisionNotPositive: 'DecisionNotPositive',
+  TransactionExpired: 'TransactionExpired',
+  AddressChangedAfterApproval: 'AddressChangedAfterApproval',
+  // Refund
+  InvalidRefundAmount: 'InvalidRefundAmount',
+  RefundAmountExceeded: 'RefundAmountExceeded',
+  RefundsPending: 'RefundsPending',
+  // Express
+  ExpressShippingModeNotSupported: 'ExpressShippingModeNotSupported',
+  ExpressNotConfigured: 'ExpressNotConfigured',
+  ExpressAddressMissing: 'ExpressAddressMissing',
+  ExpressAddressMismatch: 'ExpressAddressMismatch',
+  ShippingMethodMissing: 'ShippingMethodMissing',
+  ShippingMethodNotChangeable: 'ShippingMethodNotChangeable',
+  NoShippingMethod: 'NoShippingMethod',
+  NotExpressPayment: 'NotExpressPayment',
+  AmountIncreaseNotPossible: 'AmountIncreaseNotPossible',
+  // Capture
+  CaptureFailed: 'CaptureFailed',
+  CaptureBookingFailed: 'CaptureBookingFailed',
+  // easyCredit
+  EasyCreditUnavailable: 'EasyCreditUnavailable',
+  IntegrationCheckFailed: 'IntegrationCheckFailed',
+  TransactionCreationFailed: 'TransactionCreationFailed',
+  AuthorizationFailed: 'AuthorizationFailed',
+  TransactionLookupFailed: 'TransactionLookupFailed',
+  TransactionUpdateFailed: 'TransactionUpdateFailed',
+  RefundFailed: 'RefundFailed',
+  MerchantTransactionLookupFailed: 'MerchantTransactionLookupFailed',
+  WebshopInfoFailed: 'WebshopInfoFailed',
+  // commercetools
+  PaymentNotFound: 'PaymentNotFound',
+  CartNotFound: 'CartNotFound',
+  ConcurrentModification: 'ConcurrentModification',
+  CommercetoolsError: 'CommercetoolsError',
+  // Server
+  RouteNotFound: 'RouteNotFound',
+  Unauthorized: 'Unauthorized',
+  // SDK (thrown by the SDK or the error handler, not by ConnectorError)
+  General: 'General',
+  RequiredField: 'RequiredField',
+  InvalidField: 'InvalidField',
+  InvalidJsonInput: 'InvalidJsonInput',
+  invalid_token: 'invalid_token',
+  insufficient_scope: 'insufficient_scope',
+} as const;
+
+// eslint-disable-next-line no-redeclare
+export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];

@@ -3,6 +3,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, jest 
 import { extensionRoute } from '../../src/routes/extension.route';
 import { handleOrderShipped } from '../../src/services/orderShipped.service';
 import { getExtensionSecret } from '../../src/utils/extension.utils';
+import { addErrorCodeCheck } from '../helpers/error-code.hook';
 import { errorHandler } from '../../src/libs/fastify/error-handler';
 import { log } from '../../src/libs/logger';
 
@@ -22,6 +23,7 @@ const body = (overrides: object = {}) => ({
 
 describe('extensionRoute', () => {
   const app = fastify({ logger: false });
+  addErrorCodeCheck(app);
   const originalTrigger = process.env.CAPTURE_TRIGGER;
 
   // null leaves the header out.

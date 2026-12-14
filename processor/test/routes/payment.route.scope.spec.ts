@@ -3,6 +3,7 @@ import Fastify from 'fastify';
 import { paymentSDK } from '../../src/payment-sdk';
 import { paymentsRoute } from '../../src/routes/payment.route';
 import { requestContextPlugin } from '../../src/libs/fastify/context/context';
+import { addErrorCodeCheck } from '../helpers/error-code.hook';
 import { errorHandler } from '../../src/libs/fastify/error-handler';
 import { handleRefundPayment } from '../../src/services/payment.service';
 import { captureAndRecordError } from '../../src/services/captureError.service';
@@ -21,6 +22,7 @@ const introspect = jest.spyOn(global, 'fetch').mockImplementation(async (input) 
 
 describe('scope check on capture and refund with the SDK hooks', () => {
   const app = Fastify();
+  addErrorCodeCheck(app);
 
   beforeAll(async () => {
     app.setErrorHandler(errorHandler);

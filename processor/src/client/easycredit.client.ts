@@ -4,6 +4,7 @@ import {
   EASYCREDIT_PARTNER_BASE_API_URL,
   EASYCREDIT_REQUEST_TIMEOUT_MS,
   EASYCREDIT_WEBSHOP_INFO_TIMEOUT_MS,
+  ErrorCode,
 } from '../utils/constant.utils';
 import {
   ECCreatePaymentResponse,
@@ -16,6 +17,7 @@ import {
   ECTransactionUpdate,
 } from '../types/payment.types';
 import { Errorx } from '@commercetools/connect-payments-sdk';
+import { ConnectorError } from '../libs/fastify/connector-error';
 import { log } from '../libs/logger';
 import { ECOutcomeUnknownError } from './easycredit.errors';
 
@@ -86,19 +88,21 @@ class EasyCreditApiClient implements EasyCreditClient {
 
   private async handleResponse<T>(
     response: Response,
-    fallbackCode = 'Unknown Error',
+    code: ErrorCode,
     fallbackMessage = 'An error occurred',
   ): Promise<T> {
     if (!response.ok) {
       // Gateways can answer with null or a non-JSON body, which must not hide the status code.
       const errorData: Partial<ECTransactionError> = (await response.json().catch(() => ({}))) ?? {};
-      // An empty title must still produce a usable code and message.
-      const title = typeof errorData.title === 'string' ? errorData.title.trim() : undefined;
-      throw new Errorx({
-        code: title?.length ? title : fallbackCode,
-        message: title?.length ? title : fallbackMessage,
+      // An empty title must still produce a usable message.
+      const title = typeof errorData.title === 'string' && errorData.title.trim() ? errorData.title.trim() : undefined;
+      const { violations } = errorData;
+      throw new ConnectorError({
+        code,
+        message: title ?? fallbackMessage,
         httpErrorStatus: response.status,
-        fields: errorData.violations,
+        // Without a title and violations the key is left out, as in 1.1.0.
+        ...((title || violations) && { fields: { ...(title && { title }), ...(violations && { violations }) } }),
       });
     }
     return response.json();
@@ -108,7 +112,7 @@ class EasyCreditApiClient implements EasyCreditClient {
   private async postAccepted(
     url: string,
     body: object,
-    failure: { code: string; message: string; logMessage: string },
+    failure: { code: ErrorCode; message: string; logMessage: string },
     signal?: AbortSignal,
     customHeaders?: HeadersInit,
   ): Promise<void> {
@@ -134,7 +138,14 @@ class EasyCreditApiClient implements EasyCreditClient {
       if (!response.ok) {
         await this.handleResponse(response, failure.code, failure.message).catch((error: Errorx) => {
           // easyCredit rejects a request with a 4xx; after a 5xx it may still book it.
-          throw response.status >= 500 ? new ECOutcomeUnknownError(error) : error;
+          throw response.status >= 500
+            ? new ECOutcomeUnknownError({
+                code: failure.code,
+                message: error.message,
+                httpErrorStatus: error.httpErrorStatus,
+                fields: error.fields,
+              })
+            : error;
         });
       }
       // A 2xx other than 202 is no accepted request either. Answer 502, a 2xx error reply could be read as success.
@@ -149,7 +160,7 @@ class EasyCreditApiClient implements EasyCreditClient {
       headers,
       body: JSON.stringify(payload),
     });
-    await this.handleResponse(response);
+    await this.handleResponse(response, ErrorCode.IntegrationCheckFailed);
 
     return true;
   }
@@ -161,7 +172,7 @@ class EasyCreditApiClient implements EasyCreditClient {
       headers,
       body: JSON.stringify(payload),
     });
-    return this.handleResponse(response);
+    return this.handleResponse(response, ErrorCode.TransactionCreationFailed);
   }
 
   public async authorizePayment(
@@ -173,7 +184,11 @@ class EasyCreditApiClient implements EasyCreditClient {
     await this.postAccepted(
       `${this.baseApiUrl}/payment/v3/transaction/${technicalTransactionId}/authorization`,
       orderId ? { orderId } : {},
-      { code: 'AuthorizationFailed', message: 'Authorization failed', logMessage: 'Failed to authorize the payment' },
+      {
+        code: ErrorCode.AuthorizationFailed,
+        message: 'Authorization failed',
+        logMessage: 'Failed to authorize the payment',
+      },
       signal,
       customHeaders,
     );
@@ -190,7 +205,7 @@ class EasyCreditApiClient implements EasyCreditClient {
     await this.postAccepted(
       `${this.partnerBaseApiUrl}/merchant/v3/transaction/${transactionId}/capture`,
       { orderId, trackingNumber },
-      { code: 'CaptureFailed', message: 'Capture failed', logMessage: 'Failed to capture the payment' },
+      { code: ErrorCode.CaptureFailed, message: 'Capture failed', logMessage: 'Failed to capture the payment' },
       AbortSignal.timeout(EASYCREDIT_REQUEST_TIMEOUT_MS),
       customHeaders,
     );
@@ -207,7 +222,7 @@ class EasyCreditApiClient implements EasyCreditClient {
       headers,
       ...(signal && { signal }),
     });
-    return this.handleResponse(response);
+    return this.handleResponse(response, ErrorCode.TransactionLookupFailed);
   }
 
   // Without a response the outcome is unknown: easyCredit may have changed the amount or not.
@@ -234,7 +249,7 @@ class EasyCreditApiClient implements EasyCreditClient {
       throw this.updateOutcomeUnknown(`easyCredit answered ${response.status}`);
     }
     if (!response.ok) {
-      return this.handleResponse(response, 'TransactionUpdateFailed', 'Transaction update failed');
+      return this.handleResponse(response, ErrorCode.TransactionUpdateFailed, 'Transaction update failed');
     }
     try {
       return (await response.json()) as ECTransactionSummary;
@@ -246,7 +261,7 @@ class EasyCreditApiClient implements EasyCreditClient {
   private updateOutcomeUnknown(cause: unknown): ECOutcomeUnknownError {
     log.error('Failed to update the transaction', cause);
     return new ECOutcomeUnknownError({
-      code: 'TransactionUpdateFailed',
+      code: ErrorCode.TransactionUpdateFailed,
       message: 'Transaction update failed',
       httpErrorStatus: isAbortError(cause) ? 504 : 502,
     });
@@ -260,7 +275,7 @@ class EasyCreditApiClient implements EasyCreditClient {
     await this.postAccepted(
       `${this.partnerBaseApiUrl}/merchant/v3/transaction/${transactionId}/refund`,
       payload,
-      { code: 'RefundFailed', message: 'Refund failed', logMessage: 'Failed to create refund' },
+      { code: ErrorCode.RefundFailed, message: 'Refund failed', logMessage: 'Failed to create refund' },
       AbortSignal.timeout(EASYCREDIT_REQUEST_TIMEOUT_MS),
       customHeaders,
     );
@@ -275,7 +290,7 @@ class EasyCreditApiClient implements EasyCreditClient {
       signal: AbortSignal.timeout(EASYCREDIT_REQUEST_TIMEOUT_MS),
     });
 
-    return await this.handleResponse(response);
+    return await this.handleResponse(response, ErrorCode.MerchantTransactionLookupFailed);
   }
 
   public async getWebshopInfo(): Promise<unknown> {
@@ -286,7 +301,7 @@ class EasyCreditApiClient implements EasyCreditClient {
       signal: AbortSignal.timeout(EASYCREDIT_WEBSHOP_INFO_TIMEOUT_MS),
     });
 
-    return await this.handleResponse(response);
+    return await this.handleResponse(response, ErrorCode.WebshopInfoFailed);
   }
 }
 

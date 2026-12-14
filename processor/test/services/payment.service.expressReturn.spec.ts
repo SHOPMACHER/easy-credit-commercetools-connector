@@ -158,10 +158,13 @@ const summary = (orderValue: number, decisionOutcome = 'POSITIVE'): ECTransactio
 // What easyCredit answers for a transaction 30 minutes after the last activity.
 const expiredError = () =>
   new Errorx({
-    code: 'CONSTRAINT_VIOLATION',
+    code: 'TransactionLookupFailed',
     message: 'CONSTRAINT_VIOLATION',
     httpErrorStatus: 400,
-    fields: [{ field: 'decision', message: 'The decision for transaction with id tech123 is invalid' }],
+    fields: {
+      title: 'CONSTRAINT_VIOLATION',
+      violations: [{ field: 'decision', message: 'The decision for transaction with id tech123 is invalid' }],
+    },
   });
 
 const applyCartAction = (cart: Cart, action: CartUpdateAction): Cart => {
@@ -527,14 +530,24 @@ describe('handleExpressReturn', () => {
     [
       'rejected for an increase',
       500,
-      new Errorx({ code: 'CONSTRAINT_VIOLATION', message: 'Increase not possible', httpErrorStatus: 400 }),
+      new Errorx({
+        code: 'TransactionUpdateFailed',
+        message: 'Increase not possible',
+        httpErrorStatus: 400,
+        fields: { title: 'CONSTRAINT_VIOLATION' },
+      }),
       'AmountIncreaseNotPossible',
     ],
     [
       'rejected for a decrease',
       510,
-      new Errorx({ code: 'CONSTRAINT_VIOLATION', message: 'Invalid', httpErrorStatus: 400 }),
-      'CONSTRAINT_VIOLATION',
+      new Errorx({
+        code: 'TransactionUpdateFailed',
+        message: 'Invalid',
+        httpErrorStatus: 400,
+        fields: { title: 'CONSTRAINT_VIOLATION' },
+      }),
+      'TransactionUpdateFailed',
     ],
   ])('should abandon the attempt when the PATCH is %s', async (_case, ecOrderValue, error, code) => {
     setup({ cart: buildCart(50000), payment: buildPayment(50000), ec: buildECPayment(ecOrderValue) });
@@ -925,7 +938,7 @@ describe('handleExpressReturn', () => {
     });
 
     expect(await getErrorCodes(handleExpressReturn('session-cart', 'payment123'))).toEqual([
-      'ShippingModeNotSupported',
+      'ExpressShippingModeNotSupported',
     ]);
     expectAbandoned();
   });

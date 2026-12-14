@@ -1,4 +1,4 @@
-import { Errorx } from '@commercetools/connect-payments-sdk';
+import { toCommercetoolsError } from './error.commercetools';
 import { createApiRoot } from '../client/create.client';
 import { log } from '../libs/logger';
 import {
@@ -20,12 +20,7 @@ export async function updateCustomObject(customObject: CustomObjectDraft): Promi
   } catch (error: any) {
     log.error('Error in updateCustomObject', error);
 
-    throw new Errorx({
-      code: error?.code as string,
-      message: error?.body?.message as string,
-      httpErrorStatus: error?.statusCode,
-      fields: error.body?.errors,
-    });
+    throw toCommercetoolsError(error);
   }
 }
 
@@ -44,11 +39,6 @@ export async function getCustomObjectByKey(container: string, key: string): Prom
   } catch (error: any) {
     log.error('Error in getCustomObjectByKey', error);
 
-    throw new Errorx({
-      code: error?.code as string,
-      message: error?.body?.message as string,
-      httpErrorStatus: error?.statusCode,
-      fields: error.body?.errors,
-    });
+    throw toCommercetoolsError(error);
   }
 }

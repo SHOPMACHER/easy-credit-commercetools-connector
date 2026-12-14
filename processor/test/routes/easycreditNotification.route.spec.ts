@@ -2,16 +2,24 @@ import { easyCreditRoutes } from './../../src/routes/easycreditNotification.rout
 import { handleEasyCreditNotification } from './../../src/services/easycreditNotification.service';
 import fastify from 'fastify';
 import { afterAll, afterEach, beforeAll, describe, expect, it, jest } from '@jest/globals';
+import { errorHandler } from '../../src/libs/fastify/error-handler';
+import { ConnectorError } from '../../src/libs/fastify/connector-error';
+import { ErrorCode } from '../../src/utils/constant.utils';
+import { addErrorCodeCheck } from '../helpers/error-code.hook';
 
 // Mocks for imported service functions
 jest.mock('../../src/services/easycreditNotification.service.ts', () => ({
   handleEasyCreditNotification: jest.fn(),
 }));
 
+jest.mock('../../src/libs/logger');
+
 describe('easycreditNotificationRoutes', () => {
   const app = fastify({ logger: false });
+  addErrorCodeCheck(app);
 
   beforeAll(async () => {
+    app.setErrorHandler(errorHandler);
     await app.register(easyCreditRoutes, {
       prefix: '/easycredit-notification',
     });
@@ -43,6 +51,21 @@ describe('easycreditNotificationRoutes', () => {
 
       expect(response.statusCode).toBe(204);
       expect(handleEasyCreditNotification).toHaveBeenCalledWith(resourceId);
+    });
+
+    it('answers an error of the service with its code', async () => {
+      (handleEasyCreditNotification as jest.Mock).mockRejectedValue(
+        new ConnectorError({
+          code: ErrorCode.InvalidResourceId,
+          message: 'Invalid resource id',
+          httpErrorStatus: 400,
+        }) as never,
+      );
+
+      const response = await app.inject({ method: 'GET', url: '/easycredit-notification?vorgangskennung=bad' });
+
+      expect(response.statusCode).toBe(400);
+      expect(response.json().errors).toEqual([{ code: 'InvalidResourceId', message: 'Invalid resource id' }]);
     });
   });
 });

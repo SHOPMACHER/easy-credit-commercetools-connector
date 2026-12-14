@@ -87,6 +87,8 @@ For an installment payment, read the interest with [Get Payment](./GetPayment.md
 
 ## Error responses
 
+For all codes on one page, see [Error codes](./ErrorCodes.md).
+
 The column "After the call" uses the terms [ends the attempt](./AuthorizePayment.md#ends-the-attempt) and [keeps the attempt](./AuthorizePayment.md#keeps-the-attempt). If the connector ends the attempt before it writes the address, the release also removes the placeholder, see [Cart cleanup](./CancelPayment.md#cart-cleanup). "Restart" means: send the shopper back to the cart with a message that asks the shopper to start the easyCredit payment again.
 
 | Status | Code | Cause | After the call | Shop action |
@@ -94,31 +96,30 @@ The column "After the call" uses the terms [ends the attempt](./AuthorizePayment
 | `401` | `invalid_token` | See [Authentication errors](./ErrorResponses.md#authentication-errors). | No change. | See [Authentication errors](./ErrorResponses.md#authentication-errors). |
 | `400` | `InvalidSession` | The session has no cart, or the cart of the session does not hold the payment. | No change. | Do not repeat the call. Fix the session or the payment ID. |
 | `400` | `InvalidPaymentMethod` | The payment is not an easyCredit payment. | No change. | Do not repeat the call. Fix the payment ID. |
-| `400` | `InvalidPaymentTransaction` | The payment has no `Authorization` transaction with an `interactionId`. | No change. | Do not repeat the call. Fix the payment ID. |
+| `400` | `PaymentTransactionMissing` | The payment has no `Authorization` transaction with an `interactionId`. | No change. | Do not repeat the call. Fix the payment ID. |
+| `404` | `PaymentNotFound` | The payment does not exist. | No change. | Do not repeat the call. Fix the payment ID. |
 | `400` | `NotExpressPayment` | [Create Payment](./CreatePayment.md) created the payment, not Create Express Payment. | No change. | Do not call Express Return for this payment. |
-| `404` | `404` | The cart of the session does not exist. A payment that is not on the cart of the session gets `InvalidSession`. | No change. | Do not repeat the call. Fix the session or the payment ID. |
+| `404` | `CartNotFound` | The cart of the session does not exist. A payment that is not on the cart of the session gets `InvalidSession`. | No change. | Do not repeat the call. Fix the session or the payment ID. |
 | `400` | `TransactionNotPreauthorized` | easyCredit reports `OPEN` or `DECLINED`. | Ends the attempt. | Read the payment, see [Classify TransactionNotPreauthorized](#classify-transactionnotpreauthorized). |
 | `400` | `TransactionNotPreauthorized` | The `Authorization` transaction is not `Initial`, or easyCredit reports `AUTHORIZED`. | No change. | Read the payment, see [Classify TransactionNotPreauthorized](#classify-transactionnotpreauthorized). |
 | `400` | `TransactionExpired` | easyCredit reports `EXPIRED`, or no longer finds the transaction: `404`, `410`, or `400 CONSTRAINT_VIOLATION` on `decision`. | Ends the attempt. | Restart. |
 | `400` | `DecisionNotPositive` | The decision is not `POSITIVE`. This also applies to the decision after an amount sync. | Ends the attempt. | Restart. |
-| `400` | `ShippingModeNotSupported` | The cart has the shipping mode `Multiple`. | Ends the attempt. | Restart. |
+| `400` | `ExpressShippingModeNotSupported` | The cart has the shipping mode `Multiple`. | Ends the attempt. | Restart. |
 | `400` | `InvalidShippingAddress` | easyCredit sent no shipping address. | Ends the attempt. | Restart. |
 | `400` | `AddressesUnmatched` | The address is not in `DE`, or the invoice address differs from the shipping address, the name included. | Ends the attempt. | Restart. |
 | `400` | `InvalidAddress` | The address from easyCredit is not complete. | Ends the attempt. | Restart. |
 | `400` | `NoShippingMethod` | No shipping method matches the address. The cart gets no shopper data. | Ends the attempt. | Restart. |
 | `400` | `ShippingMethodNotChangeable` | The shop froze the cart with `HardFreeze`, and its shipping method does not match the address. The cart gets no shopper data. | Ends the attempt. | Restart. |
-| `400` | The HTTP status as a number | commercetools rejected the cart update with the shopper data and the shipping method. | Ends the attempt. | Restart. |
+| `400` | `CommercetoolsError` | commercetools rejected the cart update with the shopper data and the shipping method. | Ends the attempt. | Restart. |
 | `400` | `InvalidAmount`, `InstallmentPaymentExcludedItems`, `BillPaymentExcludedItems`, `CorporateCustomerNotAllowed`, `InvalidCurrency` | The cart no longer meets the rules of the payment type, see [Get Payment Method](./GetPaymentMethod.md#error-responses). | Ends the attempt. | Restart. |
 | `400` | `PaymentTypeNotAvailable` | The payment type is not available for the cart. See [Get Payment Method](./GetPaymentMethod.md#error-responses). | Keeps the attempt. Exception: the shopper changed to a payment type that is off in the connector configuration. Then the call ends the attempt. | A repeated call usually gets the same answer. If the attempt is still open, you can end it with [Cancel Payment](./CancelPayment.md#request-from-your-server), then restart. If the cancel fails, the attempt stays open. |
 | `400` | `AmountIncreaseNotPossible` | The total rose after the decision, and easyCredit rejected the update. See [Shipping costs and amount sync](#shipping-costs-and-amount-sync). | Ends the attempt. | Restart. |
-| easyCredit `4xx` | easyCredit `title`, or `TransactionUpdateFailed` | easyCredit rejected the update of the amount for another reason. | Ends the attempt. | Restart. |
+| easyCredit `4xx` | `TransactionUpdateFailed` | easyCredit rejected the update of the amount for another reason. | Ends the attempt. | Restart. |
 | `502`, `504` | `TransactionUpdateFailed` | easyCredit did not answer the update of the amount, or answered with `5xx` or with a body that the connector cannot read. | Keeps the attempt. | Call again. The repeated call reads if easyCredit applied the update. |
-| `408`, `409`, `429` | easyCredit `title`, or `TransactionUpdateFailed` | easyCredit refused the update of the amount for now. | Keeps the attempt. | Call again. |
+| `408`, `409`, `429` | `TransactionUpdateFailed` | easyCredit refused the update of the amount for now. | Keeps the attempt. | Call again. |
 | `502` | `PaymentTypeUnknown` | easyCredit sent no payment type, or an unknown one, for a `BILL_PAYMENT` payment. | Keeps the attempt. The cart already has the shopper data, the email and the shipping method from step 5. | Do not repeat the call. End the attempt with [Cancel Payment](./CancelPayment.md#request-from-your-server), then restart. If the cancel fails, the attempt stays open. |
 | `503` | `InstallmentPaymentCheckFailed`, `BillPaymentCheckFailed`, `EasyCreditUnavailable` | The connector could not check the cart for the payment type. See [Get Payment Method](./GetPaymentMethod.md#error-responses). | Keeps the attempt. | Call again later. |
-| `409`, `5xx` | commercetools or easyCredit code | A temporary error while the connector reads or writes data. See [Temporary errors](#temporary-errors). | Keeps the attempt. | Call again. |
-
-`ShippingModeNotSupported` means the same condition as `ExpressShippingModeNotSupported` of [Create Express Payment](./CreateExpressPayment.md#error-responses).
+| `409`, `5xx` | `ConcurrentModification`, `CommercetoolsError` or `TransactionLookupFailed` | A temporary error while the connector reads or writes data. See [Temporary errors](#temporary-errors). | Keeps the attempt. | Call again. |
 
 <br />
 

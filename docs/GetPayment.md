@@ -107,11 +107,13 @@ Example for a pay by invoice payment after the shopper completed the easyCredit 
 <a id="failure-modes-for-the-frontend"></a>
 ## Error responses
 
+For all codes on one page, see [Error codes](./ErrorCodes.md).
+
 | Status | Code | Cause | After the call | Shop action |
 | --- | --- | --- | --- | --- |
 | `400` | `InvalidPaymentMethod` | The payment is not an easyCredit payment. | No change. | Do not retry. Send the ID of an easyCredit payment. |
-| `400` | `InvalidPaymentTransaction` | The payment has no `Authorization` transaction with an `interactionId`. | No change. | Do not retry. Send the ID of an easyCredit payment that Create Payment created. |
-| `404` | `404`, with `ResourceNotFound` in `fields` | No payment exists for `paymentId`. | No change. | Do not retry. Send the ID of an existing payment. |
+| `400` | `PaymentTransactionMissing` | The payment has no `Authorization` transaction with an `interactionId`. | No change. | Do not retry. Send the ID of an easyCredit payment that Create Payment created. |
+| `404` | `PaymentNotFound` | No payment exists for `paymentId`. | No change. | Do not retry. Send the ID of an existing payment. |
 | `400` | `InvalidAmount`, `InstallmentPaymentExcludedItems`, `BillPaymentExcludedItems`, `CorporateCustomerNotAllowed`, `AddressesUnmatched`, `InvalidBillingAddress`, `InvalidShippingAddress`, `InvalidAddress`, `InvalidCurrency` | On the easyCredit page, the shopper switched to a payment type that does not fit the cart. For the meaning of each code, see [Get Payment Method](./GetPaymentMethod.md#error-responses). | Ends the attempt. | Send the shopper to the payment step, see [Restart after a failed authorization](./CommercetoolsFrontendIntegration.md#restart-after-a-failed-authorization). |
 | `400` | `PaymentTypeNotAvailable` | The shopper switched to a payment type that is off in the connector configuration. | Ends the attempt. | Send the shopper to the payment step, see [Restart after a failed authorization](./CommercetoolsFrontendIntegration.md#restart-after-a-failed-authorization). |
 | `400` | `PaymentTypeNotAvailable` | The shopper switched to a payment type that the easyCredit webshop configuration does not offer. | Keeps the attempt. | See [Errors after a switch on the easyCredit page](#errors-after-a-switch-on-the-easycredit-page). |
@@ -119,8 +121,8 @@ Example for a pay by invoice payment after the shopper completed the easyCredit 
 | `503` | `InstallmentPaymentCheckFailed`, `BillPaymentCheckFailed` | The shopper switched the payment type, and the connector could not check the cart items for the final type. | Keeps the attempt. | Call again later. |
 | `503` | `EasyCreditUnavailable` | The shopper switched the payment type, and the connector has no fresh easyCredit webshop configuration. | Keeps the attempt. | Call again after `Retry-After` seconds. |
 | `502` | `PaymentTypeUnknown` | easyCredit sent no usable payment type for a pay by invoice payment that waits for its authorization. | No change. The CT transaction stays `Initial`. | Do not continue with this payment. |
-| The status from easyCredit | The `title` that easyCredit sent | The connector could not get the easyCredit transaction. | No change. | Call again later. |
-| The status from commercetools, for example `409` | The status as a number | The connector could not read the cart or write the final payment type. | Keeps the attempt. | Call again. |
+| The status from easyCredit | `TransactionLookupFailed` | The connector could not get the easyCredit transaction. | No change. | Call again later. |
+| The status from commercetools, for example `409` | `ConcurrentModification` or `CommercetoolsError`, see [commercetools errors](./ErrorResponses.md#commercetools-errors) | The connector could not read the cart or write the final payment type. | Keeps the attempt. | Call again. |
 | `404` | `CartNotFound` | The shopper switched the payment type on the easyCredit page, and no cart holds the payment anymore. | No change. | Do not retry. Read the cart of the session. |
 | `401` | `invalid_token` | The session is missing, not valid or expired. | No change. | See [Authentication errors](./ErrorResponses.md#authentication-errors). |
 | `500` | `General` | An unexpected error. | No change. | See [Error responses](./ErrorResponses.md#rules-for-the-shop). |

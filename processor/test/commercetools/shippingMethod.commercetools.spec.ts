@@ -59,7 +59,7 @@ describe('getMatchingShippingMethods', () => {
     );
 
     await expect(getMatchingShippingMethods({ id: 'cart-1' } as Cart)).rejects.toEqual(
-      expect.objectContaining({ code: 'InvalidOperation', httpErrorStatus: 400 }),
+      expect.objectContaining({ code: 'CommercetoolsError', httpErrorStatus: 400 }),
     );
     await expect(getMatchingShippingMethods({ id: 'cart-1' } as Cart)).rejects.toBeInstanceOf(Errorx);
   });

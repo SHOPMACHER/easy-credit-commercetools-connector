@@ -11,7 +11,8 @@ import {
 } from '../types/payment.types';
 import { getPaymentTypeConfig, MerchantAmountLimits, readConfiguration } from '../utils/config.utils';
 import { ConnectorEnvVars } from '../types/index.types';
-import { EASYCREDIT_WEBSHOP_INFO_RETRY_MS } from '../utils/constant.utils';
+import { ConnectorError } from '../libs/fastify/connector-error';
+import { EASYCREDIT_WEBSHOP_INFO_RETRY_MS, ErrorCode } from '../utils/constant.utils';
 
 const Limit = Type.Number({ minimum: 0 });
 
@@ -169,8 +170,8 @@ const getRetryAfterSeconds = (webShopId: string): number => {
 };
 
 const easyCreditUnavailableError = (webShopId: string, cause?: unknown): Errorx =>
-  new Errorx({
-    code: 'EasyCreditUnavailable',
+  new ConnectorError({
+    code: ErrorCode.EasyCreditUnavailable,
     httpErrorStatus: 503,
     message: 'easyCredit ist derzeit nicht erreichbar. Bitte versuchen Sie es später erneut.',
     // The enabler needs the webShopId to render the widget with the alert.

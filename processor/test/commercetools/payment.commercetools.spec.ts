@@ -170,7 +170,10 @@ describe('Payment Functions', () => {
         }),
       });
 
-      await expect(updatePayment(mockPayment, mockUpdateActions)).rejects.toThrow(Errorx);
+      await expect(updatePayment(mockPayment, mockUpdateActions)).rejects.toMatchObject({
+        code: 'CommercetoolsError',
+        httpErrorStatus: 400,
+      });
 
       expect(log.error).toHaveBeenCalledWith('Error in updatePayment', {
         paymentId: mockPayment.id,
@@ -178,6 +181,48 @@ describe('Payment Functions', () => {
         statusCode: 400,
         message: 'Update failed',
       });
+    });
+  });
+
+  it('updatePayment maps a 404 to PaymentNotFound', async () => {
+    (createApiRoot as jest.Mock).mockReturnValue({
+      payments: () => ({
+        withId: () => ({
+          post: () => ({
+            // @ts-expect-error mocked
+            execute: jest.fn().mockRejectedValue({
+              statusCode: 404,
+              body: { message: 'Not found', errors: [{ code: 'ResourceNotFound' }] },
+            }),
+          }),
+        }),
+      }),
+    });
+
+    await expect(updatePayment({ id: 'p1', version: 1 } as Payment, [])).rejects.toMatchObject({
+      code: 'PaymentNotFound',
+      httpErrorStatus: 404,
+    });
+  });
+
+  it('updatePayment maps a 409 to ConcurrentModification', async () => {
+    (createApiRoot as jest.Mock).mockReturnValue({
+      payments: () => ({
+        withId: () => ({
+          post: () => ({
+            // @ts-expect-error mocked
+            execute: jest.fn().mockRejectedValue({
+              statusCode: 409,
+              body: { message: 'Version mismatch', errors: [{ code: 'ConcurrentModification' }] },
+            }),
+          }),
+        }),
+      }),
+    });
+
+    await expect(updatePayment({ id: 'p1', version: 1 } as Payment, [])).rejects.toMatchObject({
+      code: 'ConcurrentModification',
+      httpErrorStatus: 409,
     });
   });
 
@@ -292,6 +337,7 @@ describe('Payment Functions', () => {
           },
         });
         expect(error).toBeInstanceOf(Errorx);
+        expect(error.code).toBe('PaymentNotFound');
         expect(error.httpErrorStatus).toBe(404);
         expect(error.message).toBe('There is not any assigned payment');
         expect(log.error).toHaveBeenCalledTimes(1);

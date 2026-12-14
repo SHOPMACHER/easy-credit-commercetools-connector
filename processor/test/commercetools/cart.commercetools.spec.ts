@@ -54,6 +54,22 @@ describe('Cart Functions', () => {
       await expect(getCartById(cartId)).rejects.toThrow(Errorx);
       expect(log.error).toHaveBeenCalledWith('Error in getting CommerceTools Cart', errorResponse);
     });
+
+    it('should throw CartNotFound with status 404 if commercetools returns 404', async () => {
+      (createApiRoot as jest.Mock).mockReturnValue({
+        carts: () => ({
+          withId: () => ({
+            get: () => ({
+              execute: jest
+                .fn()
+                .mockRejectedValue({ statusCode: 404, body: { errors: [{ code: 'ResourceNotFound' }] } }),
+            }),
+          }),
+        }),
+      });
+
+      await expect(getCartById(cartId)).rejects.toMatchObject({ code: 'CartNotFound', httpErrorStatus: 404 });
+    });
   });
 
   describe('getCartByPaymentId', () => {
@@ -165,6 +181,29 @@ describe('Cart Functions', () => {
       expect(createApiRoot).toHaveBeenCalled();
     });
 
+    it('should map a 404 to CartNotFound and keep the fields and message', async () => {
+      (createApiRoot as jest.Mock).mockReturnValue({
+        carts: () => ({
+          withId: () => ({
+            post: () => ({
+              execute: jest.fn().mockRejectedValue({
+                statusCode: 404,
+                body: { message: 'gone', errors: [{ code: 'ResourceNotFound', field: 'id', message: 'x' }] },
+              }),
+            }),
+          }),
+        }),
+      });
+
+      // @ts-expect-error test
+      await expect(updateCart(cart, updateActions)).rejects.toMatchObject({
+        code: 'CartNotFound',
+        httpErrorStatus: 404,
+        message: 'The cart update failed.',
+        fields: [{ code: 'ResourceNotFound', field: 'id' }],
+      });
+    });
+
     it('should log an error without the rejected value and throw an Errorx if the update request fails', async () => {
       const errorResponse = {
         code: 'InvalidField',
@@ -189,8 +228,9 @@ describe('Cart Functions', () => {
       const error = await updateCart(cart, updateActions).catch((e: unknown) => e);
       expect(error).toBeInstanceOf(Errorx);
       expect(error).toMatchObject({
-        code: 'InvalidField',
+        code: 'CommercetoolsError',
         httpErrorStatus: 400,
+        message: 'The cart update failed.',
         fields: [{ code: 'InvalidField', field: 'email' }],
       });
       expect(log.error).toHaveBeenCalledWith('Error in updateCart', {

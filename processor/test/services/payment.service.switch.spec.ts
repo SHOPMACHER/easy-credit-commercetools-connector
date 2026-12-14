@@ -1210,10 +1210,10 @@ describe('handleCreatePayment discarding stale attempts', () => {
       () =>
         Promise.reject(
           new Errorx({
-            code: 'CONSTRAINT_VIOLATION',
+            code: 'TransactionLookupFailed',
             message: 'x',
             httpErrorStatus: 400,
-            fields: [{ field: 'decision', message: 'invalid' }],
+            fields: { title: 'CONSTRAINT_VIOLATION', violations: [{ field: 'decision', message: 'invalid' }] },
           }),
         ),
     ],
